@@ -1,0 +1,25 @@
+{
+  "name": "像素減重遊戲",
+  "short_name": "像素減重",
+  "description": "專為 iPhone 直屏設計的像素風減重養成 PWA 網頁遊戲",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#262626",
+  "theme_color": "#1f2937",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,759 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  FarmCanvas,
+  type RanchAnimalEntity,
+  type RanchZone,
+} from './components/FarmCanvas';
+import { FarmDrawer, type DrawerTab } from './components/FarmDrawer';
+import { StatusHud } from './components/StatusHud';
+import {
+  CREATURE_BY_ID,
+  CROP_BY_ID,
+  CROP_CATALOG,
+  FARM_CREATURE_CATALOG,
+  pickCreatureForProtein,
+  ZOO_CREATURES,
+} from './game/farmCatalog';
+import type { MealEstimateResult, MealMemoryContext } from './game/mealEstimator';
+import {
+  selectDisplayedFieldCrops,
+  settleNextDay,
+  type LiveCropRecord,
+} from './game/ranchEcology';
+import {
+  isMuted,
+  playAnimalSummon,
+  playHarvest,
+  playLevelUp,
+  playMealLog,
+  playRareUnlock,
+  playSpiritDepart,
+  playTap,
+  playWeightLog,
+  playWorkout,
+  setMuted,
+} from './game/sfx';
+import {
+  clearSaveData,
+  createInitialSaveData,
+  diffCalendarDays,
+  exportSaveJson,
+  getLocalDateString,
+  getLocalTimeString,
+  loadSaveData,
+  parseImportedSaveJson,
+  persistSaveData,
+  type DefitFarmSaveData,
+  type MealLogEntry,
+} from './game/storage';
+
+const ZONE_WHISPERS: Record<RanchZone, string[]> = {
+  barn: [
+    '紅穀倉正敞開大門，所有進度已自動儲存在這支手機裡，重整不會消失！',
+    '隨著動物和健康紀錄累積，荒地會一步步演化成開滿野花的翠綠大牧場！',
+  ],
+  field: [
+    '左側農田專種你吃過的蔬菜和水果（每株壽命 3 天，每天隨機消耗 1 株給動物吃）！',
+    '只要每天吃點蔬菜水果，動物們就能吃飽飽不會進入生靈區喔！',
+  ],
+  pond: [
+    '安靜的小池塘適合魚類海鮮招來的小鴨、白天鵝與海獺，累計記錄 2 餐還能邀請水豚君！',
+    '完成 1 次運動打卡，灰毛小企鵝就會跑來池塘玩水喔！',
+  ],
+  pasture: [
+    '這座牧場的主人就是你！點擊下方「＋記錄飲食算熱量」，AI 會記得你今天吃過什麼喔！',
+    '體重上升或吃大餐絕不會扣血，但記得每天吃點青菜餵飽牧場夥伴！',
+  ],
+};
+
+function getMaxExpForLevel(level: number): number {
+  return 100 + (level - 1) * 50;
+}
+
+function computeNaturalMapStage(save: DefitFarmSaveData): 0 | 1 | 2 {
+  // Cumulative prosperity never regresses (barren -> sprouting -> lush)
+  const prosperity =
+    save.discoveredAnimalIds.length * 2 + save.mealCount + save.workoutCount;
+  if (prosperity >= 10) return 2;
+  if (prosperity >= 4) return 1;
+  return 0;
+}
+
+function getFarmStageLabel(mapStage: 0 | 1 | 2): string {
+  if (mapStage === 0) return '荒地牧場';
+  if (mapStage === 1) return '萌芽綠地';
+  return '翠綠大牧場';
+}
+
+function updateCheckInStreak(
+  save: DefitFarmSaveData,
+  todayStr: string,
+): { streakDays: number; lastCheckInDate: string } {
+  if (save.lastCheckInDate === todayStr) {
+    return { streakDays: Math.max(1, save.streakDays), lastCheckInDate: todayStr };
+  }
+  if (save.lastCheckInDate && diffCalendarDays(save.lastCheckInDate, todayStr) === 1) {
+    return { streakDays: save.streakDays + 1, lastCheckInDate: todayStr };
+  }
+  return { streakDays: 1, lastCheckInDate: todayStr };
+}
+
+function bootstrapSaveWithRollover(): {
+  initialSave: DefitFarmSaveData;
+  welcomeBanner: { text: string; highlight?: boolean };
+} {
+  const todayStr = getLocalDateString();
+  const { data, hadExistingSave } = loadSaveData();
+
+  if (!hadExistingSave) {
+    return {
+      initialSave: data,
+      welcomeBanner: {
+        text: '歡迎來到 DefitFarm！已開啟永久自動存檔，記錄健康食物讓荒地變翠綠吧！',
+      },
+    };
+  }
+
+  const elapsedDays = diffCalendarDays(data.lastActiveDate, todayStr);
+  if (elapsedDays <= 0) {
+    return {
+      initialSave: data,
+      welcomeBanner: {
+        text: `歡迎回到你的牧場（第 ${data.currentDay} 天）！已自動載入上次存檔紀錄。`,
+      },
+    };
+  }
+
+  // Real-world calendar day rollover (cap at 7 simulated days to stay gentle & fast)
+  const daysToSimulate = Math.min(7, elapsedDays);
+  let working = { ...data };
+  let departedCount = 0;
+
+  for (let i = 0; i < daysToSimulate; i++) {
+    const res = settleNextDay({
+      currentDay: working.currentDay,
+      ateVeggieToday: working.ateVeggieToday,
+      noVeggieStreak: working.noVeggieStreak,
+      animals: working.animals,
+      crops: working.crops,
+    });
+    if (res.newSpirit) {
+      departedCount += 1;
+      working.spirits = [res.newSpirit, ...working.spirits];
+    }
+    working = {
+      ...working,
+      currentDay: res.nextDay,
+      noVeggieStreak: res.nextNoVeggieStreak,
+      animals: res.nextAnimals,
+      crops: res.nextCrops,
+      todayCalories: 0,
+      hadProteinToday: false,
+      ateVeggieToday: false,
+      eatenCropIdsToday: [],
+      lastSettlement: res.report,
+    };
+  }
+
+  working.lastActiveDate = todayStr;
+  persistSaveData(working);
+
+  const summary =
+    departedCount > 0
+      ? `🌅 經過 ${elapsedDays} 天回來囉！期間有 ${departedCount} 隻夥伴進入生靈區，記得吃點菜補糧喔！`
+      : `🌅 早安！已進入第 ${working.currentDay} 天，所有牧場夥伴都元氣滿滿等你！`;
+
+  return {
+    initialSave: working,
+    welcomeBanner: { text: summary, highlight: departedCount > 0 },
+  };
+}
+
+export function App() {
+  const [boot] = useState(() => bootstrapSaveWithRollover());
+  const [save, setSave] = useState<DefitFarmSaveData>(boot.initialSave);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<DrawerTab>('meal');
+  const [muted, setMutedState] = useState(() => isMuted());
+  const [mapPreviewOverride, setMapPreviewOverride] = useState<0 | 1 | 2 | null>(null);
+
+  const [celebrationTick, setCelebrationTick] = useState(0);
+  const [banner, setBanner] = useState<{ text: string; highlight?: boolean } | null>(
+    boot.welcomeBanner,
+  );
+  const [bannerSeq, setBannerSeq] = useState(0);
+  const [zoneTapSeq, setZoneTapSeq] = useState(0);
+
+  const todayDateStr = getLocalDateString();
+
+  // Auto-persist every state change into versioned localStorage (`defitfarm_save_v1`)
+  useEffect(() => {
+    persistSaveData(save);
+  }, [save]);
+
+  const livingAnimalIds = useMemo(
+    () => new Set(save.animals.map((a) => a.creatureId)),
+    [save.animals],
+  );
+  const discoveredAnimalIds = useMemo(
+    () => new Set(save.discoveredAnimalIds),
+    [save.discoveredAnimalIds],
+  );
+
+  const fieldView = useMemo(() => selectDisplayedFieldCrops(save.crops), [save.crops]);
+
+  const naturalMapStage = useMemo(() => computeNaturalMapStage(save), [save]);
+  const activeMapStage = mapPreviewOverride ?? naturalMapStage;
+
+  const todayMealLogs = useMemo(
+    () => save.mealLogs.filter((m) => m.date === todayDateStr),
+    [save.mealLogs, todayDateStr],
+  );
+
+  // Build compact AI Memory Context from recent logs & ranch state
+  const memoryContext = useMemo<MealMemoryContext>(() => {
+    const todayMealNames = todayMealLogs
+      .flatMap((log) => log.items.map((it) => it.name))
+      .slice(0, 8);
+
+    const freq = new Map<string, number>();
+    for (const log of save.mealLogs.slice(0, 25)) {
+      for (const it of log.items) {
+        freq.set(it.name, (freq.get(it.name) ?? 0) + 1);
+      }
+    }
+    const frequentFoods = Array.from(freq.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name]) => name);
+
+    return {
+      todayCalories: save.todayCalories,
+      todayMealNames,
+      frequentFoods,
+      currentWeight: save.weightKg,
+      cropCount: save.crops.length,
+      noVeggieStreak: save.noVeggieStreak,
+    };
+  }, [save, todayMealLogs]);
+
+  useEffect(() => {
+    if (!banner) return;
+    const timer = window.setTimeout(() => setBanner(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [banner, bannerSeq]);
+
+  const showBanner = (text: string, highlight = false) => {
+    setBannerSeq((s) => s + 1);
+    setBanner({ text, highlight });
+  };
+
+  const commitProgressWithMilestones = (
+    draft: DefitFarmSaveData,
+    expGain: number,
+    coinGain: number,
+    baseSfx: () => void,
+    baseBanner: string,
+  ) => {
+    const prevMapStage = computeNaturalMapStage(save);
+    let nextLevel = draft.level;
+    let nextExp = draft.exp + expGain;
+    let leveledUp = false;
+    while (nextExp >= getMaxExpForLevel(nextLevel)) {
+      nextExp -= getMaxExpForLevel(nextLevel);
+      nextLevel += 1;
+      leveledUp = true;
+    }
+
+    const discoveredSet = new Set([
+      ...draft.discoveredAnimalIds,
+      ...draft.animals.map((a) => a.creatureId),
+    ]);
+    const uniqueCropCount = new Set(draft.crops.map((c) => c.cropId)).size;
+    const newlyUnlockedRare: RanchAnimalEntity[] = [];
+
+    const checkMilestone = (key: (typeof ZOO_CREATURES)[number]['milestoneKey']): boolean => {
+      switch (key) {
+        case 'meals_2':
+          return draft.mealCount >= 2;
+        case 'meals_5':
+          return draft.mealCount >= 5;
+        case 'workout_1':
+          return draft.workoutCount >= 1;
+        case 'workout_2':
+          return draft.workoutCount >= 2;
+        case 'weight_1':
+          return draft.weightCount >= 1;
+        case 'balanced_day':
+          return draft.hadProteinToday && draft.ateVeggieToday;
+        case 'crops_3':
+          return uniqueCropCount >= 3;
+        case 'animals_4':
+          return discoveredSet.size >= 4;
+        case 'animals_6':
+          return discoveredSet.size >= 6;
+        case 'level_3':
+          return nextLevel >= 3;
+        default:
+          return false;
+      }
+    };
+
+    for (const zoo of ZOO_CREATURES) {
+      if (!discoveredSet.has(zoo.id) && checkMilestone(zoo.milestoneKey)) {
+        discoveredSet.add(zoo.id);
+        newlyUnlockedRare.push({
+          instanceId: `${zoo.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          creatureId: zoo.id,
+          name: zoo.name,
+          sprite: zoo.sprite,
+          zone: zoo.zone,
+          summonedBy: `達成「${zoo.triggerLabel}」稀有獎勵`,
+        });
+      }
+    }
+
+    const finalAnimals =
+      newlyUnlockedRare.length > 0 ? [...draft.animals, ...newlyUnlockedRare] : draft.animals;
+
+    const finalSave: DefitFarmSaveData = {
+      ...draft,
+      lastActiveDate: todayDateStr,
+      level: nextLevel,
+      exp: nextExp,
+      coins: draft.coins + coinGain,
+      animals: finalAnimals,
+      discoveredAnimalIds: Array.from(discoveredSet),
+    };
+
+    const nextMapStage = computeNaturalMapStage(finalSave);
+    const evolvedLand = nextMapStage > prevMapStage;
+
+    setSave(finalSave);
+
+    if (newlyUnlockedRare.length > 0) {
+      playRareUnlock();
+      setCelebrationTick((t) => t + 1);
+      const rareNames = newlyUnlockedRare.map((r) => r.name).join('、');
+      showBanner(
+        `🌟 稀有動物園解鎖！【${rareNames}】入住牧場${evolvedLand ? `，荒地也演化為「${getFarmStageLabel(nextMapStage)}」啦` : ''}！`,
+        true,
+      );
+    } else if (evolvedLand) {
+      playLevelUp();
+      setCelebrationTick((t) => t + 1);
+      showBanner(
+        `🌿 牧場演化升級！荒地長出青草與野花，進化為「${getFarmStageLabel(nextMapStage)}」！`,
+        true,
+      );
+    } else if (leveledUp) {
+      playLevelUp();
+      setCelebrationTick((t) => t + 1);
+      showBanner(`🎉 牧場升級到 Lv.${nextLevel}！${baseBanner}`, true);
+    } else {
+      baseSfx();
+      setCelebrationTick((t) => t + 1);
+      showBanner(baseBanner, false);
+    }
+  };
+
+  const handleCommitMeal = (result: MealEstimateResult, adjustedCalories: number) => {
+    const workingDiscovered = new Set(save.discoveredAnimalIds);
+    const summonedAnimals: RanchAnimalEntity[] = [];
+    const foodLabel = result.items.map((it) => it.name).slice(0, 2).join('＋') || '健康餐點';
+
+    for (const tag of result.proteinTags) {
+      const picked = pickCreatureForProtein(tag, workingDiscovered);
+      if (picked && save.animals.length + summonedAnimals.length < 24) {
+        workingDiscovered.add(picked.id);
+        summonedAnimals.push({
+          instanceId: `${picked.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          creatureId: picked.id,
+          name: picked.name,
+          sprite: picked.sprite,
+          zone: picked.zone,
+          summonedBy: `吃「${foodLabel}」召喚`,
+        });
+      }
+    }
+
+    const eatenSetToday = new Set(save.eatenCropIdsToday);
+    const newCrops: LiveCropRecord[] = [];
+    for (const cid of result.cropIds) {
+      if (eatenSetToday.has(cid)) continue;
+      const spec = CROP_BY_ID[cid];
+      if (spec) {
+        eatenSetToday.add(cid);
+        newCrops.push({
+          id: `${cid}-d${save.currentDay}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          cropId: spec.id,
+          name: spec.name,
+          sprite: spec.sprite,
+          ageDays: 0,
+          plantedOnDay: save.currentDay,
+        });
+      }
+    }
+
+    const ateVeggieNow = result.cropIds.length > 0;
+    const streakInfo = updateCheckInStreak(save, todayDateStr);
+
+    const newLog: MealLogEntry = {
+      id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      date: todayDateStr,
+      time: getLocalTimeString(),
+      items: result.items,
+      totalCalories: adjustedCalories,
+      source: result.source,
+      encouragement: result.encouragement,
+      summonedNames: summonedAnimals.map((a) => a.name),
+      cropNames: newCrops.map((c) => c.name),
+    };
+
+    const draft: DefitFarmSaveData = {
+      ...save,
+      ...streakInfo,
+      mealCount: save.mealCount + 1,
+      todayCalories: save.todayCalories + adjustedCalories,
+      hadProteinToday: save.hadProteinToday || result.proteinTags.length > 0,
+      ateVeggieToday: save.ateVeggieToday || ateVeggieNow,
+      noVeggieStreak: ateVeggieNow ? 0 : save.noVeggieStreak,
+      eatenCropIdsToday: Array.from(eatenSetToday),
+      animals: [...save.animals, ...summonedAnimals],
+      crops: [...save.crops, ...newCrops],
+      mealLogs: [newLog, ...save.mealLogs].slice(0, 40),
+    };
+
+    const rewardExp = 25 + summonedAnimals.length * 10 + newCrops.length * 8;
+    const rewardCoins = 12 + summonedAnimals.length * 6 + newCrops.length * 5;
+
+    setDrawerOpen(false);
+
+    const summaryParts: string[] = [`已記錄 ${adjustedCalories} kcal（+${rewardExp} EXP）`];
+    if (summonedAnimals.length > 0) {
+      summaryParts.push(`召喚了 ${summonedAnimals.map((a) => a.name).join('、')}`);
+    }
+    if (newCrops.length > 0) {
+      summaryParts.push(`種出了 ${newCrops.map((c) => c.name).join('、')}`);
+    }
+
+    commitProgressWithMilestones(
+      draft,
+      rewardExp,
+      rewardCoins,
+      summonedAnimals.length > 0
+        ? playAnimalSummon
+        : newCrops.length > 0
+          ? playHarvest
+          : playMealLog,
+      `${summaryParts.join('，')}！`,
+    );
+  };
+
+  const handleDeleteMealLog = (logId: string) => {
+    const target = save.mealLogs.find((m) => m.id === logId);
+    if (!target) return;
+    setSave((prev) => ({
+      ...prev,
+      todayCalories:
+        target.date === todayDateStr
+          ? Math.max(0, prev.todayCalories - target.totalCalories)
+          : prev.todayCalories,
+      mealLogs: prev.mealLogs.filter((m) => m.id !== logId),
+    }));
+  };
+
+  const handleCommitWeight = (newWeight: number) => {
+    const streakInfo = updateCheckInStreak(save, todayDateStr);
+    const filteredHistory = save.weightHistory.filter((w) => w.date !== todayDateStr);
+    const draft: DefitFarmSaveData = {
+      ...save,
+      ...streakInfo,
+      weightKg: newWeight,
+      weightCount: save.weightCount + 1,
+      weightHistory: [...filteredHistory, { date: todayDateStr, weightKg: newWeight }].slice(-30),
+    };
+
+    setDrawerOpen(false);
+    commitProgressWithMilestones(
+      draft,
+      15,
+      10,
+      playWeightLog,
+      `已記錄今日體重 ${newWeight.toFixed(1)} kg（+15 EXP）！誠實面對數字就很棒！`,
+    );
+  };
+
+  const handleCommitWorkout = (label: string, expReward: number, coinReward: number) => {
+    const streakInfo = updateCheckInStreak(save, todayDateStr);
+    const draft: DefitFarmSaveData = {
+      ...save,
+      ...streakInfo,
+      workoutCount: save.workoutCount + 1,
+    };
+
+    setDrawerOpen(false);
+    commitProgressWithMilestones(
+      draft,
+      expReward,
+      coinReward,
+      playWorkout,
+      `完成「${label}」！獲得 +${expReward} EXP 與 +${coinReward} 金幣！`,
+    );
+  };
+
+  // === 生態與演化測試功能 ===
+  const handleSimulateNextDay = () => {
+    const outcome = settleNextDay({
+      currentDay: save.currentDay,
+      ateVeggieToday: save.ateVeggieToday,
+      noVeggieStreak: save.noVeggieStreak,
+      animals: save.animals,
+      crops: save.crops,
+    });
+
+    setSave((prev) => ({
+      ...prev,
+      currentDay: outcome.nextDay,
+      noVeggieStreak: outcome.nextNoVeggieStreak,
+      animals: outcome.nextAnimals,
+      crops: outcome.nextCrops,
+      spirits: outcome.newSpirit ? [outcome.newSpirit, ...prev.spirits] : prev.spirits,
+      todayCalories: 0,
+      hadProteinToday: false,
+      ateVeggieToday: false,
+      eatenCropIdsToday: [],
+      lastSettlement: outcome.report,
+    }));
+
+    if (outcome.newSpirit) {
+      playSpiritDepart();
+      showBanner(
+        `😇 第 ${outcome.nextDay} 天結算：【${outcome.newSpirit.name}】進入生靈區（${outcome.newSpirit.reason}）`,
+        true,
+      );
+    } else {
+      playTap();
+      const eatenNote = outcome.report.randomConsumedCropName
+        ? `消耗「${outcome.report.randomConsumedCropName}」`
+        : '無菜可消耗';
+      const expNote =
+        outcome.report.expiredCropNames.length > 0
+          ? `，滿3天到期 ${outcome.report.expiredCropNames.length} 株`
+          : '';
+      showBanner(
+        `📅 進入第 ${outcome.nextDay} 天：${eatenNote}${expNote}，田裡剩 ${outcome.report.remainingCropsCount} 株！`,
+        false,
+      );
+    }
+  };
+
+  const handleSeedTestAnimals = () => {
+    playAnimalSummon();
+    const seedIds = ['chick', 'pig', 'capybara', 'penguin'];
+    const seeded: RanchAnimalEntity[] = [];
+    for (const id of seedIds) {
+      const spec = CREATURE_BY_ID[id];
+      if (!spec) continue;
+      seeded.push({
+        instanceId: `seed-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        creatureId: spec.id,
+        name: spec.name,
+        sprite: spec.sprite,
+        zone: spec.zone,
+        summonedBy: '測試工具快速召喚',
+      });
+    }
+    setSave((prev) => {
+      const mergedDiscovered = Array.from(new Set([...prev.discoveredAnimalIds, ...seedIds]));
+      return {
+        ...prev,
+        animals: [...prev.animals, ...seeded],
+        discoveredAnimalIds: mergedDiscovered,
+      };
+    });
+    setCelebrationTick((t) => t + 1);
+    showBanner('🧪 已放入 2 隻普通動物（小雞、小豬）＋ 2 隻特別動物（水豚君、小企鵝）！', false);
+  };
+
+  const handleSeedTestCrops15 = () => {
+    playHarvest();
+    const picked = CROP_CATALOG.slice(0, 15);
+    const seededCrops: LiveCropRecord[] = picked.map((spec, idx) => ({
+      id: `seed-crop-${spec.id}-${Date.now()}-${idx}`,
+      cropId: spec.id,
+      name: spec.name,
+      sprite: spec.sprite,
+      ageDays: 0,
+      plantedOnDay: save.currentDay,
+    }));
+    setSave((prev) => ({
+      ...prev,
+      crops: [...prev.crops, ...seededCrops],
+      ateVeggieToday: true,
+      noVeggieStreak: 0,
+    }));
+    setCelebrationTick((t) => t + 1);
+    showBanner('🥬 已種下 15 種蔬果！左側 12 格農田已自動切換「每種 1 顆代表顯示」模式！', false);
+  };
+
+  const handleCycleMapPreview = () => {
+    playTap();
+    setMapPreviewOverride((prev) => {
+      if (prev === null) return 1;
+      if (prev === 1) return 2;
+      if (prev === 2) return 0;
+      return null;
+    });
+  };
+
+  const handleResetTestRanch = () => {
+    playTap();
+    clearSaveData();
+    setMapPreviewOverride(null);
+    setSave(createInitialSaveData(todayDateStr));
+    showBanner('🔄 已清空本機存檔並重置牧場，回到第 1 天荒地牧場！', false);
+  };
+
+  const handleImportSave = (jsonText: string): { ok: boolean; message: string } => {
+    const parsed = parseImportedSaveJson(jsonText);
+    if (!parsed) {
+      return { ok: false, message: '❌ 備份碼格式不正確，請確認是否完整複製整段文字。' };
+    }
+    setSave(parsed);
+    persistSaveData(parsed);
+    setCelebrationTick((t) => t + 1);
+    return {
+      ok: true,
+      message: `✅ 還原成功！已載入第 ${parsed.currentDay} 天牧場（Lv.${parsed.level}，${parsed.animals.length} 隻動物）！`,
+    };
+  };
+
+  const handleZoneTap = (zone: RanchZone) => {
+    playTap();
+    if (zone === 'field' && save.crops.length > 0) {
+      const repNote = fieldView.isRepresentativeMode ? '（滿田代表模式：每種擺 1 顆）' : '';
+      showBanner(
+        `🌱 左側農田目前共 ${save.crops.length} 株蔬果（${fieldView.speciesCount} 種）${repNote}，每株壽命 3 天！`,
+        false,
+      );
+      return;
+    }
+    const lines = ZONE_WHISPERS[zone];
+    const next = zoneTapSeq + 1;
+    setZoneTapSeq(next);
+    showBanner(lines[next % lines.length], false);
+  };
+
+  const handleAnimalTap = (animal: RanchAnimalEntity) => {
+    playTap();
+    const spec = CREATURE_BY_ID[animal.creatureId];
+    const categoryNote = spec?.category === 'zoo' ? '✨ 特別動物' : '🐾 普通動物';
+    showBanner(`${categoryNote}【${animal.name}】— ${animal.summonedBy}！`, false);
+  };
+
+  const handleToggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    setMutedState(next);
+    if (!next) playTap();
+  };
+
+  return (
+    <div className="min-h-[100dvh] w-full bg-neutral-800 flex items-center justify-center">
+      <main className="relative w-full max-w-[430px] h-[100dvh] bg-[#6c754d] shadow-2xl border-x border-neutral-700 overflow-hidden">
+        {/* 滿版 2D 3/4 俯視牧場（支援荒地→萌芽→翠綠三階段演化＋蝴蝶特效） */}
+        <FarmCanvas
+          animals={save.animals}
+          crops={fieldView.displayed}
+          mapStage={activeMapStage}
+          celebrationTick={celebrationTick}
+          onZoneTap={handleZoneTap}
+          onAnimalTap={handleAnimalTap}
+        />
+
+        {/* 頂部極簡懸浮狀態列 */}
+        <StatusHud
+          farmStageLabel={getFarmStageLabel(activeMapStage)}
+          currentDay={save.currentDay}
+          streakDays={save.streakDays}
+          level={save.level}
+          exp={save.exp}
+          maxExp={getMaxExpForLevel(save.level)}
+          todayCalories={save.todayCalories}
+          weightKg={save.weightKg}
+          cropCount={save.crops.length}
+          noVeggieStreak={save.noVeggieStreak}
+          unlockedCount={discoveredAnimalIds.size}
+          totalCreatures={FARM_CREATURE_CATALOG.length}
+          spiritCount={save.spirits.length}
+          coins={save.coins}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onOpenEncyclopedia={() => {
+            playTap();
+            setActiveTab('encyclopedia');
+            setDrawerOpen(true);
+          }}
+          onOpenSpiritSanctuary={() => {
+            playTap();
+            setActiveTab('encyclopedia');
+            setDrawerOpen(true);
+          }}
+        />
+
+        {/* 浮動慶祝／結算提示列 */}
+        {!drawerOpen && banner && (
+          <div className="pointer-events-none absolute left-3 right-3 bottom-[118px] z-20 flex justify-center">
+            <div
+              className={`rpg-hud-bar rounded-sm px-3 py-1.5 text-[11px] leading-snug text-center max-w-[96%] ${
+                banner.highlight ? 'text-yellow-200 border-yellow-300' : 'text-amber-50'
+              }`}
+            >
+              {banner.text}
+            </div>
+          </div>
+        )}
+
+        {/* 底部可收拉抽屜選單 */}
+        <FarmDrawer
+          isOpen={drawerOpen}
+          activeTab={activeTab}
+          currentDay={save.currentDay}
+          todayDateStr={todayDateStr}
+          ateVeggieToday={save.ateVeggieToday}
+          noVeggieStreak={save.noVeggieStreak}
+          mapStage={activeMapStage}
+          mapPreviewOverride={mapPreviewOverride}
+          crops={save.crops}
+          isCropRepMode={fieldView.isRepresentativeMode}
+          cropSpeciesCount={fieldView.speciesCount}
+          discoveredAnimalIds={discoveredAnimalIds}
+          livingAnimalIds={livingAnimalIds}
+          spirits={save.spirits}
+          todayMealLogs={todayMealLogs}
+          totalMealLogsCount={save.mealLogs.length}
+          memoryContext={memoryContext}
+          lastSettlement={save.lastSettlement}
+          currentWeight={save.weightKg}
+          workoutCount={save.workoutCount}
+          onToggleOpen={setDrawerOpen}
+          onTabChange={setActiveTab}
+          onCommitMeal={handleCommitMeal}
+          onDeleteMealLog={handleDeleteMealLog}
+          onCommitWeight={handleCommitWeight}
+          onCommitWorkout={handleCommitWorkout}
+          onSimulateNextDay={handleSimulateNextDay}
+          onSeedTestAnimals={handleSeedTestAnimals}
+          onSeedTestCrops15={handleSeedTestCrops15}
+          onCycleMapPreview={handleCycleMapPreview}
+          onResetTestRanch={handleResetTestRanch}
+          onExportSave={() => exportSaveJson(save)}
+          onImportSave={handleImportSave}
+        />
+      </main>
+    </div>
+  );
+}
+
+export default App;

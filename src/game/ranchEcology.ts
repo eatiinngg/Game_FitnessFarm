@@ -1,0 +1,200 @@
+import { CREATURE_BY_ID } from './farmCatalog';
+import type { PlantedCropEntity, RanchAnimalEntity } from '../components/FarmCanvas';
+
+export interface LiveCropRecord extends PlantedCropEntity {
+  /** 已經歷過的天數（剛種下為 0，滿 3 天壽命自然消失） */
+  ageDays: number;
+  plantedOnDay: number;
+}
+
+export interface SpiritAnimalRecord {
+  id: string;
+  creatureId: string;
+  name: string;
+  sprite: string;
+  category: 'food' | 'zoo';
+  departedOnDay: number;
+  reason: string;
+}
+
+export interface DaySettlementReport {
+  fromDay: number;
+  toDay: number;
+  ateVeggieYesterday: boolean;
+  noVeggieStreakAfter: number;
+  randomConsumedCropName: string | null;
+  expiredCropNames: string[];
+  remainingCropsCount: number;
+  departedAnimal: SpiritAnimalRecord | null;
+  warningText: string | null;
+}
+
+export const MAX_FIELD_SLOTS = 12;
+export const CROP_MAX_LIFESPAN_DAYS = 3;
+
+/**
+ * 決定左側 12 格農田要畫哪些作物：
+ * - 若田裡總株數 <= 12：每一株都直接畫出來
+ * - 若田裡總株數 > 12：切換「代表制」，每種現存蔬菜各只擺 1 顆當代表（最多 12 種）
+ */
+export function selectDisplayedFieldCrops(crops: LiveCropRecord[]): {
+  displayed: LiveCropRecord[];
+  isRepresentativeMode: boolean;
+  speciesCount: number;
+} {
+  const uniqueBySpecies = new Map<string, LiveCropRecord>();
+  for (const crop of crops) {
+    uniqueBySpecies.set(crop.cropId, crop);
+  }
+
+  if (crops.length <= MAX_FIELD_SLOTS) {
+    return {
+      displayed: crops,
+      isRepresentativeMode: false,
+      speciesCount: uniqueBySpecies.size,
+    };
+  }
+
+  // Representative mode: 1 crop per distinct veggie/fruit species (capped at 12 slots)
+  const reps = Array.from(uniqueBySpecies.values()).slice(-MAX_FIELD_SLOTS);
+  return {
+    displayed: reps,
+    isRepresentativeMode: true,
+    speciesCount: uniqueBySpecies.size,
+  };
+}
+
+function pickRandomIndex(length: number): number {
+  return Math.floor(Math.random() * length);
+}
+
+/**
+ * 執行「跨日結算（模擬過一天 / 真正換日共用）」：
+ * 1. 更新連續沒吃菜天數：昨天有吃菜 -> 歸 0；沒吃菜 -> +1
+ * 2. 檢查開飯前田裡是否有菜 (hadVeggieBeforeFeed)
+ * 3. 蔬菜代謝：
+ *    - 若田裡有菜，隨機讓 1 株消失（供牧場食用）
+ *    - 其餘存活蔬菜年齡 +1，凡滿 3 天壽命者一併消失
+ * 4. 輕量處罰（一天最多只會少 1 隻動物）：
+ *    - 若連續 3 天沒吃菜（健康大忌）：優先隨機讓 1 隻特別動物進入生靈區（無特別動物則退而由普通動物遞補）
+ *    - 否則若開飯前田裡已是 0 株菜：隨機讓 1 隻普通動物進入生靈區
+ */
+export function settleNextDay(input: {
+  currentDay: number;
+  ateVeggieToday: boolean;
+  noVeggieStreak: number;
+  animals: RanchAnimalEntity[];
+  crops: LiveCropRecord[];
+}): {
+  nextDay: number;
+  nextNoVeggieStreak: number;
+  nextAnimals: RanchAnimalEntity[];
+  nextCrops: LiveCropRecord[];
+  newSpirit: SpiritAnimalRecord | null;
+  report: DaySettlementReport;
+} {
+  const nextDay = input.currentDay + 1;
+  const nextNoVeggieStreak = input.ateVeggieToday ? 0 : input.noVeggieStreak + 1;
+  const hadVeggieBeforeFeed = input.crops.length > 0;
+
+  // Step 1: Daily random crop consumption (1 random crop dies/eaten per day if any exist)
+  const workingCrops = [...input.crops];
+  let randomConsumedCropName: string | null = null;
+  if (workingCrops.length > 0) {
+    const rmIdx = pickRandomIndex(workingCrops.length);
+    const [removed] = workingCrops.splice(rmIdx, 1);
+    randomConsumedCropName = removed.name;
+  }
+
+  // Step 2: Age remaining crops +1 day, expire any that hit lifespan (3 days)
+  const expiredCropNames: string[] = [];
+  const nextCrops: LiveCropRecord[] = [];
+  for (const crop of workingCrops) {
+    const nextAge = crop.ageDays + 1;
+    if (nextAge >= CROP_MAX_LIFESPAN_DAYS) {
+      expiredCropNames.push(crop.name);
+    } else {
+      nextCrops.push({ ...crop, ageDays: nextAge });
+    }
+  }
+
+  // Step 3: Gentle penalty — at most 1 animal leaves per day!
+  const nextAnimals = [...input.animals];
+  let newSpirit: SpiritAnimalRecord | null = null;
+
+  const isThreeDayNoVeggie = nextNoVeggieStreak >= 3;
+  const isFieldEmptyAtMealtime = !hadVeggieBeforeFeed;
+
+  if (nextAnimals.length > 0 && (isThreeDayNoVeggie || isFieldEmptyAtMealtime)) {
+    const specialIndices: number[] = [];
+    const ordinaryIndices: number[] = [];
+
+    nextAnimals.forEach((a, idx) => {
+      const spec = CREATURE_BY_ID[a.creatureId];
+      if (spec?.category === 'zoo') {
+        specialIndices.push(idx);
+      } else {
+        ordinaryIndices.push(idx);
+      }
+    });
+
+    let victimIdx: number | null = null;
+    let reason = '';
+
+    if (isThreeDayNoVeggie && specialIndices.length > 0) {
+      // Health taboo: 3 consecutive days without veggies -> 1 random special animal goes to Spirit Sanctuary
+      victimIdx = specialIndices[pickRandomIndex(specialIndices.length)];
+      reason = `第 ${nextDay} 天・連續 ${nextNoVeggieStreak} 天沒吃菜`;
+    } else if (isFieldEmptyAtMealtime && ordinaryIndices.length > 0) {
+      // Empty field -> 1 random ordinary (food) animal goes to Spirit Sanctuary
+      victimIdx = ordinaryIndices[pickRandomIndex(ordinaryIndices.length)];
+      reason = `第 ${nextDay} 天・田裡沒菜了`;
+    } else if (isThreeDayNoVeggie && ordinaryIndices.length > 0) {
+      // Fallback if 3 days no veggie and no special animal exists yet
+      victimIdx = ordinaryIndices[pickRandomIndex(ordinaryIndices.length)];
+      reason = `第 ${nextDay} 天・連續 ${nextNoVeggieStreak} 天沒吃菜`;
+    }
+
+    if (victimIdx !== null) {
+      const [victim] = nextAnimals.splice(victimIdx, 1);
+      const spec = CREATURE_BY_ID[victim.creatureId];
+      newSpirit = {
+        id: `spirit-${victim.instanceId}`,
+        creatureId: victim.creatureId,
+        name: victim.name,
+        sprite: victim.sprite,
+        category: spec?.category ?? 'food',
+        departedOnDay: nextDay,
+        reason,
+      };
+    }
+  }
+
+  let warningText: string | null = null;
+  if (nextNoVeggieStreak === 2) {
+    warningText = '⚠️ 已連續 2 天沒吃菜囉！明天再沒吃菜，特別動物就會餓肚子進入生靈區！';
+  } else if (nextCrops.length === 0 && nextAnimals.length > 0) {
+    warningText = '⚠️ 田裡目前是空的（0 株菜），記得吃點蔬菜水果補糧喔！';
+  }
+
+  const report: DaySettlementReport = {
+    fromDay: input.currentDay,
+    toDay: nextDay,
+    ateVeggieYesterday: input.ateVeggieToday,
+    noVeggieStreakAfter: nextNoVeggieStreak,
+    randomConsumedCropName,
+    expiredCropNames,
+    remainingCropsCount: nextCrops.length,
+    departedAnimal: newSpirit,
+    warningText,
+  };
+
+  return {
+    nextDay,
+    nextNoVeggieStreak,
+    nextAnimals,
+    nextCrops,
+    newSpirit,
+    report,
+  };
+}
