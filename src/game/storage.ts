@@ -41,6 +41,9 @@ export interface DefitFarmSaveData {
   mealCount: number;
   weightCount: number;
   workoutCount: number;
+  /** 運動累積的復活能量（每次運動 +1，普通動物復活需 1 點、特別動物需 2 點） */
+  reviveTokens: number;
+  reviveCount: number;
   hadProteinToday: boolean;
   ateVeggieToday: boolean;
   noVeggieStreak: number;
@@ -91,6 +94,8 @@ export function createInitialSaveData(today = getLocalDateString()): DefitFarmSa
     mealCount: 0,
     weightCount: 0,
     workoutCount: 0,
+    reviveTokens: 0,
+    reviveCount: 0,
     hadProteinToday: false,
     ateVeggieToday: false,
     noVeggieStreak: 0,
@@ -130,6 +135,10 @@ function sanitizeSaveData(raw: unknown): DefitFarmSaveData {
     weightCount: typeof obj.weightCount === 'number' && obj.weightCount >= 0 ? obj.weightCount : 0,
     workoutCount:
       typeof obj.workoutCount === 'number' && obj.workoutCount >= 0 ? obj.workoutCount : 0,
+    reviveTokens:
+      typeof obj.reviveTokens === 'number' && obj.reviveTokens >= 0 ? obj.reviveTokens : 0,
+    reviveCount:
+      typeof obj.reviveCount === 'number' && obj.reviveCount >= 0 ? obj.reviveCount : 0,
     hadProteinToday: Boolean(obj.hadProteinToday),
     ateVeggieToday: Boolean(obj.ateVeggieToday),
     noVeggieStreak:

@@ -27,6 +27,7 @@ import {
   playLevelUp,
   playMealLog,
   playRareUnlock,
+  playRevive,
   playSpiritDepart,
   playTap,
   playWeightLog,
@@ -278,22 +279,50 @@ export function App() {
           return draft.mealCount >= 2;
         case 'meals_5':
           return draft.mealCount >= 5;
+        case 'meals_8':
+          return draft.mealCount >= 8;
+        case 'meals_12':
+          return draft.mealCount >= 12;
         case 'workout_1':
           return draft.workoutCount >= 1;
         case 'workout_2':
           return draft.workoutCount >= 2;
+        case 'workout_3':
+          return draft.workoutCount >= 3;
+        case 'workout_5':
+          return draft.workoutCount >= 5;
+        case 'workout_8':
+          return draft.workoutCount >= 8;
         case 'weight_1':
           return draft.weightCount >= 1;
+        case 'weight_3':
+          return draft.weightCount >= 3;
+        case 'weight_5':
+          return draft.weightCount >= 5;
         case 'balanced_day':
           return draft.hadProteinToday && draft.ateVeggieToday;
         case 'crops_3':
           return uniqueCropCount >= 3;
+        case 'crops_5':
+          return uniqueCropCount >= 5;
         case 'animals_4':
           return discoveredSet.size >= 4;
         case 'animals_6':
           return discoveredSet.size >= 6;
+        case 'animals_10':
+          return discoveredSet.size >= 10;
+        case 'animals_15':
+          return discoveredSet.size >= 15;
+        case 'streak_2':
+          return draft.streakDays >= 2;
+        case 'streak_5':
+          return draft.streakDays >= 5;
         case 'level_3':
           return nextLevel >= 3;
+        case 'level_4':
+          return nextLevel >= 4;
+        case 'revive_or_level_6':
+          return draft.reviveCount >= 1 || nextLevel >= 6;
         default:
           return false;
       }
@@ -486,11 +515,16 @@ export function App() {
 
   const handleCommitWorkout = (label: string, expReward: number, coinReward: number) => {
     const streakInfo = updateCheckInStreak(save, todayDateStr);
+    const nextTokens = save.reviveTokens + 1;
     const draft: DefitFarmSaveData = {
       ...save,
       ...streakInfo,
       workoutCount: save.workoutCount + 1,
+      reviveTokens: nextTokens,
     };
+
+    const spiritHint =
+      save.spirits.length > 0 ? `（＋1⚡ 復活能量，現有 ${nextTokens} 點，可去生靈區復活夥伴！）` : '（＋1⚡ 運動復活能量）';
 
     setDrawerOpen(false);
     commitProgressWithMilestones(
@@ -498,7 +532,47 @@ export function App() {
       expReward,
       coinReward,
       playWorkout,
-      `完成「${label}」！獲得 +${expReward} EXP 與 +${coinReward} 金幣！`,
+      `完成「${label}」！獲得 +${expReward} EXP、+${coinReward} 金幣${spiritHint}`,
+    );
+  };
+
+  const handleReviveSpirit = (spiritId: string) => {
+    const spirit = save.spirits.find((s) => s.id === spiritId);
+    if (!spirit) return;
+
+    const cost = spirit.category === 'zoo' ? 2 : 1;
+    if (save.reviveTokens < cost) {
+      playTap();
+      setActiveTab('checkin');
+      showBanner(`復活【${spirit.name}】需要 ${cost} 點運動能量，先來完成運動存能量吧！`, false);
+      return;
+    }
+
+    const spec = CREATURE_BY_ID[spirit.creatureId];
+    const revivedAnimal: RanchAnimalEntity = {
+      instanceId: `revived-${spirit.creatureId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      creatureId: spirit.creatureId,
+      name: spirit.name,
+      sprite: spirit.sprite,
+      zone: spec?.zone ?? 'pasture',
+      summonedBy: '靠運動能量奇蹟復活！',
+    };
+
+    const draft: DefitFarmSaveData = {
+      ...save,
+      reviveTokens: save.reviveTokens - cost,
+      reviveCount: save.reviveCount + 1,
+      spirits: save.spirits.filter((s) => s.id !== spiritId),
+      animals: [...save.animals, revivedAnimal],
+    };
+
+    setDrawerOpen(false);
+    commitProgressWithMilestones(
+      draft,
+      20,
+      15,
+      playRevive,
+      `✨ 奇蹟復活！【${spirit.name}】吸收你的運動能量重返牧場散步啦！（+20 EXP）`,
     );
   };
 
@@ -731,6 +805,7 @@ export function App() {
           discoveredAnimalIds={discoveredAnimalIds}
           livingAnimalIds={livingAnimalIds}
           spirits={save.spirits}
+          reviveTokens={save.reviveTokens}
           todayMealLogs={todayMealLogs}
           totalMealLogsCount={save.mealLogs.length}
           memoryContext={memoryContext}
@@ -743,6 +818,7 @@ export function App() {
           onDeleteMealLog={handleDeleteMealLog}
           onCommitWeight={handleCommitWeight}
           onCommitWorkout={handleCommitWorkout}
+          onReviveSpirit={handleReviveSpirit}
           onSimulateNextDay={handleSimulateNextDay}
           onSeedTestAnimals={handleSeedTestAnimals}
           onSeedTestCrops15={handleSeedTestCrops15}

@@ -42,6 +42,7 @@ export interface FarmDrawerProps {
   discoveredAnimalIds: Set<string>;
   livingAnimalIds: Set<string>;
   spirits: SpiritAnimalRecord[];
+  reviveTokens: number;
   todayMealLogs: MealLogEntry[];
   totalMealLogsCount: number;
   memoryContext: MealMemoryContext;
@@ -54,6 +55,7 @@ export interface FarmDrawerProps {
   onDeleteMealLog: (logId: string) => void;
   onCommitWeight: (weightKg: number) => void;
   onCommitWorkout: (label: string, expReward: number, coinReward: number) => void;
+  onReviveSpirit: (spiritId: string) => void;
   onSimulateNextDay: () => void;
   onSeedTestAnimals: () => void;
   onSeedTestCrops15: () => void;
@@ -167,6 +169,7 @@ export function FarmDrawer({
   discoveredAnimalIds,
   livingAnimalIds,
   spirits,
+  reviveTokens,
   todayMealLogs,
   totalMealLogsCount,
   memoryContext,
@@ -179,6 +182,7 @@ export function FarmDrawer({
   onDeleteMealLog,
   onCommitWeight,
   onCommitWorkout,
+  onReviveSpirit,
   onSimulateNextDay,
   onSeedTestAnimals,
   onSeedTestCrops15,
@@ -222,6 +226,27 @@ export function FarmDrawer({
   // Save backup export / import state
   const [backupText, setBackupText] = useState('');
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+
+  // Encyclopedia filter & hidden Dev Mode (tap version footer 5 times to unlock!)
+  const [dexFilter, setDexFilter] = useState<'all' | 'food' | 'zoo' | 'unlocked'>('all');
+  const [devModeUnlocked, setDevModeUnlocked] = useState(false);
+  const devTapCountRef = useRef(0);
+  const devTapTimerRef = useRef<number | null>(null);
+
+  const handleVersionTap = () => {
+    devTapCountRef.current += 1;
+    if (devTapTimerRef.current) window.clearTimeout(devTapTimerRef.current);
+    if (devTapCountRef.current >= 5) {
+      devTapCountRef.current = 0;
+      playTap();
+      setDevModeUnlocked((prev) => !prev);
+      onTabChange('settings');
+      return;
+    }
+    devTapTimerRef.current = window.setTimeout(() => {
+      devTapCountRef.current = 0;
+    }, 2500);
+  };
 
   const totalCreatures = FOOD_CREATURES.length + ZOO_CREATURES.length;
   const todayLoggedKcal = todayMealLogs.reduce((sum, m) => sum + m.totalCalories, 0);
@@ -762,7 +787,7 @@ export function FarmDrawer({
                             完成運動 / 達標步數
                           </h3>
                           <p className="text-[10px] text-[#7a5534]">
-                            累計已運動 {workoutCount} 次（達標可解鎖小企鵝與紅熊貓！）
+                            累計運動 {workoutCount} 次 · 現有復活能量 ⚡{reviveTokens}（每次運動 +1⚡，可復活生靈區夥伴！）
                           </p>
                         </div>
                       </div>
@@ -794,12 +819,16 @@ export function FarmDrawer({
                     <div className="rpg-wood-panel p-2.5 flex flex-col gap-2 bg-[#f5f3e8]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[12px] font-bold text-[#5a3825]">
-                          😇 生靈區（計數：{spirits.length} 隻）
+                          😇 生靈區（{spirits.length} 隻）
                         </span>
-                        <span className="text-[9px] px-1.5 py-0.5 bg-amber-100 border border-amber-600 text-amber-900">
-                          運動復活機制預留中
+                        <span className="text-[10px] px-1.5 py-0.5 bg-amber-100 border border-amber-600 text-amber-950 font-bold">
+                          ⚡ 運動能量：{reviveTokens} 點
                         </span>
                       </div>
+
+                      <p className="text-[10px] text-[#7a5534]">
+                        每完成 1 次運動獲得 +1⚡（復活普通動物需 1⚡，特別動物需 2⚡）。
+                      </p>
 
                       {spirits.length === 0 ? (
                         <p className="text-[11px] text-[#7a5534]">
@@ -807,25 +836,43 @@ export function FarmDrawer({
                         </p>
                       ) : (
                         <div className="flex flex-col gap-1.5">
-                          {spirits.map((sp) => (
-                            <div
-                              key={sp.id}
-                              className="bg-[#fffdf7] border-2 border-amber-500/80 px-2 py-1.5 flex items-center gap-2.5"
-                            >
-                              <PixelHaloIcon sprite={sp.sprite} alt={sp.name} />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-[12px] font-bold text-[#3f2616] truncate">
-                                    {sp.name}
-                                  </span>
-                                  <span className="text-[9px] px-1.5 py-0.5 bg-sky-100 border border-sky-600 text-sky-900 shrink-0">
-                                    {sp.category === 'zoo' ? '特別動物' : '普通動物'}
-                                  </span>
+                          {spirits.map((sp) => {
+                            const cost = sp.category === 'zoo' ? 2 : 1;
+                            const canRevive = reviveTokens >= cost;
+                            const missing = Math.max(0, cost - reviveTokens);
+                            return (
+                              <div
+                                key={sp.id}
+                                className="bg-[#fffdf7] border-2 border-amber-500/80 px-2 py-1.5 flex items-center gap-2"
+                              >
+                                <PixelHaloIcon sprite={sp.sprite} alt={sp.name} />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[12px] font-bold text-[#3f2616] truncate">
+                                      {sp.name}
+                                    </span>
+                                    <span className="text-[9px] px-1 py-0.5 bg-sky-100 border border-sky-600 text-sky-900 shrink-0">
+                                      {sp.category === 'zoo' ? '特別' : '普通'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[10px] text-[#7a5534] mt-0.5 truncate">
+                                    {sp.reason}
+                                  </p>
                                 </div>
-                                <p className="text-[10px] text-[#7a5534] mt-0.5">{sp.reason}</p>
+                                <button
+                                  type="button"
+                                  onClick={() => onReviveSpirit(sp.id)}
+                                  className={`shrink-0 px-2 py-1.5 text-[10px] font-bold border-2 cursor-pointer active:scale-95 transition-transform ${
+                                    canRevive
+                                      ? 'bg-amber-400 hover:bg-amber-300 text-amber-950 border-[#5a3825] shadow-[0_2px_0_#3a2316]'
+                                      : 'bg-[#f1e1c4] text-[#7a5534] border-[#b98d52]'
+                                  }`}
+                                >
+                                  {canRevive ? `✨ 復活 -${cost}⚡` : `差${missing}次運動`}
+                                </button>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -867,37 +914,77 @@ export function FarmDrawer({
                       )}
                     </div>
 
-                    <div className="text-[11px] font-bold text-[#6b4220] px-0.5">
-                      🍖 吃健康食物召喚動物（
-                      {FOOD_CREATURES.filter((c) => discoveredAnimalIds.has(c.id)).length}/
-                      {FOOD_CREATURES.length}）
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      {FOOD_CREATURES.map((item) => (
-                        <CreatureCard
-                          key={item.id}
-                          item={item}
-                          discovered={discoveredAnimalIds.has(item.id)}
-                          currentlyLiving={livingAnimalIds.has(item.id)}
-                        />
+                    {/* 45 隻全圖鑑篩選列 */}
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: 'all', label: `全部 ${totalCreatures}` },
+                          { id: 'food', label: `食物 ${FOOD_CREATURES.length}` },
+                          { id: 'zoo', label: `稀有 ${ZOO_CREATURES.length}` },
+                          { id: 'unlocked', label: `已收 ${discoveredAnimalIds.size}` },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => {
+                            playTap();
+                            setDexFilter(f.id);
+                          }}
+                          className={`py-1 px-1 text-[10px] font-bold border cursor-pointer ${
+                            dexFilter === f.id
+                              ? 'bg-[#6b4220] text-amber-100 border-[#3a2316]'
+                              : 'bg-[#f6e7cb] text-[#5a3825] border-[#b98d52]'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
                       ))}
                     </div>
 
-                    <div className="text-[11px] font-bold text-[#6b4220] px-0.5 mt-1">
-                      ✨ 達成條件解鎖：稀有動物園獎勵（
-                      {ZOO_CREATURES.filter((c) => discoveredAnimalIds.has(c.id)).length}/
-                      {ZOO_CREATURES.length}）
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      {ZOO_CREATURES.map((item) => (
-                        <CreatureCard
-                          key={item.id}
-                          item={item}
-                          discovered={discoveredAnimalIds.has(item.id)}
-                          currentlyLiving={livingAnimalIds.has(item.id)}
-                        />
-                      ))}
-                    </div>
+                    {(dexFilter === 'all' || dexFilter === 'food' || dexFilter === 'unlocked') && (
+                      <>
+                        <div className="text-[11px] font-bold text-[#6b4220] px-0.5">
+                          🍖 吃健康食物召喚動物（
+                          {FOOD_CREATURES.filter((c) => discoveredAnimalIds.has(c.id)).length}/
+                          {FOOD_CREATURES.length}）
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {FOOD_CREATURES.filter(
+                            (c) => dexFilter !== 'unlocked' || discoveredAnimalIds.has(c.id),
+                          ).map((item) => (
+                            <CreatureCard
+                              key={item.id}
+                              item={item}
+                              discovered={discoveredAnimalIds.has(item.id)}
+                              currentlyLiving={livingAnimalIds.has(item.id)}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+
+                    {(dexFilter === 'all' || dexFilter === 'zoo' || dexFilter === 'unlocked') && (
+                      <>
+                        <div className="text-[11px] font-bold text-[#6b4220] px-0.5 mt-1">
+                          ✨ 達成條件解鎖：稀有動物園獎勵（
+                          {ZOO_CREATURES.filter((c) => discoveredAnimalIds.has(c.id)).length}/
+                          {ZOO_CREATURES.length}）
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {ZOO_CREATURES.filter(
+                            (c) => dexFilter !== 'unlocked' || discoveredAnimalIds.has(c.id),
+                          ).map((item) => (
+                            <CreatureCard
+                              key={item.id}
+                              item={item}
+                              discovered={discoveredAnimalIds.has(item.id)}
+                              currentlyLiving={livingAnimalIds.has(item.id)}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -929,44 +1016,45 @@ export function FarmDrawer({
 
                       {cloudStatus.configured ? (
                         <p className="text-[11px] text-sky-900 bg-sky-50 border border-sky-400 px-2 py-1.5 leading-snug">
-                          ✅ 雲端安全代理（{cloudStatus.provider ?? 'cloud'}）已運作中！玩家免填任何 API Key 即可直接使用 AI 口語與拍照估算熱量。
+                          ✅ 雲端安全 AI 服務（{cloudStatus.provider ?? 'cloud'}）已自動連線！免登入、免填任何 API Key 即可直接打字與拍餐點照估算熱量。
                         </p>
                       ) : (
-                        <p className="text-[10px] text-[#7a5534] leading-snug">
-                          本機測試期可貼入個人免費 Gemini API Key；正式部署至 Vercel 並設定環境變數 GEMINI_API_KEY 後，玩家無須填寫即可直接使用。
-                        </p>
-                      )}
+                        <>
+                          <p className="text-[10px] text-[#7a5534] leading-snug">
+                            本機測試期可貼入個人免費 Gemini API Key；正式部署至 Vercel 並設定環境變數 GEMINI_API_KEY 後，玩家無須填寫即可直接使用。
+                          </p>
+                          <input
+                            type="password"
+                            value={apiKeyInput}
+                            onChange={(e) => setApiKeyInput(e.target.value)}
+                            placeholder="貼上您的 Gemini API Key (AIza...)"
+                            className="w-full bg-[#fffaf0] border-2 border-[#9a6e42] px-2.5 py-1.5 text-[12px] text-[#3f2616] focus:outline-none focus:border-[#5a3825]"
+                          />
 
-                      <input
-                        type="password"
-                        value={apiKeyInput}
-                        onChange={(e) => setApiKeyInput(e.target.value)}
-                        placeholder="貼上您的 Gemini API Key (AIza...)"
-                        className="w-full bg-[#fffaf0] border-2 border-[#9a6e42] px-2.5 py-1.5 text-[12px] text-[#3f2616] focus:outline-none focus:border-[#5a3825]"
-                      />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isTestingKey}
+                              onClick={handleSaveApiKey}
+                              className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#bfa680] text-white font-bold text-[12px] border-2 border-[#2a4a2b] cursor-pointer"
+                            >
+                              {isTestingKey ? '測試連線中…' : '儲存並測試連線'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearApiKey}
+                              className="px-3 py-1.5 bg-[#ead5ae] hover:bg-[#dfc290] text-[#5a3825] font-bold text-[12px] border-2 border-[#9a6e42] cursor-pointer"
+                            >
+                              清除
+                            </button>
+                          </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={isTestingKey}
-                          onClick={handleSaveApiKey}
-                          className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#bfa680] text-white font-bold text-[12px] border-2 border-[#2a4a2b] cursor-pointer"
-                        >
-                          {isTestingKey ? '測試連線中…' : '儲存並測試連線'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleClearApiKey}
-                          className="px-3 py-1.5 bg-[#ead5ae] hover:bg-[#dfc290] text-[#5a3825] font-bold text-[12px] border-2 border-[#9a6e42] cursor-pointer"
-                        >
-                          清除
-                        </button>
-                      </div>
-
-                      {keyStatusMsg && (
-                        <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-400 px-2 py-1">
-                          {keyStatusMsg}
-                        </p>
+                          {keyStatusMsg && (
+                            <p className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-400 px-2 py-1">
+                              {keyStatusMsg}
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -1013,15 +1101,28 @@ export function FarmDrawer({
                       )}
                     </div>
 
-                    {/* 生態與演化測試工具 */}
+                    {/* 生態與演化測試工具（預設隱藏，連點底部版本號 5 下開啟，防玩家誤觸） */}
+                    {devModeUnlocked && (
                     <div className="rpg-card p-2.5 flex flex-col gap-2 bg-[#fffdf5]">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-[13px] font-bold text-[#3f2616]">
-                          🧪 生態跨日與演化測試工具
+                          🧪 開發者測試工具
                         </h3>
-                        <span className="font-pixel-en text-[8px] px-1.5 py-0.5 bg-amber-200 border border-[#8c5e35] text-[#3f2616]">
-                          DAY {currentDay}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-pixel-en text-[8px] px-1.5 py-0.5 bg-amber-200 border border-[#8c5e35] text-[#3f2616]">
+                            DAY {currentDay}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTap();
+                              setDevModeUnlocked(false);
+                            }}
+                            className="text-[10px] px-1.5 py-0.5 bg-[#ead5ae] border border-[#9a6e42] text-[#5a3825] cursor-pointer"
+                          >
+                            收起
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-1 text-[11px] bg-[#f6e7cb] border border-[#b98d52] p-2 text-[#4a2b17]">
@@ -1118,13 +1219,21 @@ export function FarmDrawer({
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 )}
               </div>
 
               <footer className="flex items-center justify-between text-[10px] text-[#7a5534] px-0.5 shrink-0 pt-0.5 border-t border-[#cfa974]">
-                <span className="font-pixel-en text-[8px]">DefitFarm v1.0</span>
-                <span>階段五：雲端 AI 代理・免費上線版</span>
+                <button
+                  type="button"
+                  onClick={handleVersionTap}
+                  className="font-pixel-en text-[8px] text-[#7a5534] cursor-pointer select-none"
+                  title="DefitFarm 版本"
+                >
+                  DefitFarm v1.1{devModeUnlocked ? ' [DEV]' : ''}
+                </button>
+                <span>45種動物全圖鑑・運動復活・雲端AI</span>
               </footer>
             </div>
           )}

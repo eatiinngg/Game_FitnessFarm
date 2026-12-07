@@ -141,3 +141,14 @@ export function playSpiritDepart(): void {
     { freq: 349.23, startOffset: 0.24, duration: 0.24, type: 'triangle', gain: 0.08 },
   ]);
 }
+
+export function playRevive(): void {
+  playSequence([
+    { freq: 392, startOffset: 0, duration: 0.08, type: 'triangle', gain: 0.11 },
+    { freq: 523.25, startOffset: 0.075, duration: 0.08, type: 'triangle', gain: 0.11 },
+    { freq: 659.25, startOffset: 0.15, duration: 0.08, type: 'square', gain: 0.07 },
+    { freq: 783.99, startOffset: 0.225, duration: 0.09, type: 'square', gain: 0.08 },
+    { freq: 1046.5, startOffset: 0.31, duration: 0.12, type: 'triangle', gain: 0.12 },
+    { freq: 1318.5, startOffset: 0.42, duration: 0.24, type: 'triangle', gain: 0.12 },
+  ]);
+}
