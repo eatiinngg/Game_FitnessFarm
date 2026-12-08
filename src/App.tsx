@@ -17,6 +17,7 @@ import {
 import type { MealEstimateResult, MealMemoryContext } from './game/mealEstimator';
 import {
   getZombieCureCost,
+  MAX_FIELD_SLOTS,
   MAX_PASTURE_TRASH,
   pickPastureTrashPoint,
   selectDisplayedFieldCrops,
@@ -434,7 +435,9 @@ export function App() {
     const eatenSetToday = new Set(save.eatenCropIdsToday);
     const newCrops: LiveCropRecord[] = [];
     for (const cid of result.cropIds) {
-      if (eatenSetToday.has(cid)) continue;
+      const fieldHasRoom = save.crops.length + newCrops.length < MAX_FIELD_SLOTS;
+      // 農田未滿 12 格時，重複蔬菜／水果也可以直接種上去；滿田後僅收錄當天新品種並切代表制
+      if (eatenSetToday.has(cid) && !fieldHasRoom) continue;
       const spec = CROP_BY_ID[cid];
       if (spec) {
         eatenSetToday.add(cid);
