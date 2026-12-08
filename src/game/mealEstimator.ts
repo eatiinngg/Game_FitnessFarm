@@ -499,13 +499,11 @@ async function discoverFlashModels(key: string, preferAccurate = false): Promise
     }
   };
 
-  if (preferAccurate) {
-    pushFullFlash();
-    pushLiteFlash();
-  } else {
-    pushLiteFlash();
-    pushFullFlash();
-  }
+  // Always prioritize low-latency reliable flash-lite first (guided by Taiwan RAG + 4-4-9 math),
+  // with full flash as automatic fallback.
+  pushLiteFlash();
+  pushFullFlash();
+  void preferAccurate;
 
   for (const id of models.sort().reverse()) {
     pushUnique(id);
@@ -901,7 +899,7 @@ ${referenceSection}${memorySection}
   }
 
   // Upgrade to full gemini-flash for photos or richer multi-item meals!
-  const preferAccurate = Boolean(hasImage || options.text.trim().length > 10);
+  const preferAccurate = Boolean(hasImage);
 
   // 1. Prefer Cloud Serverless Proxy (/api/estimate-meal) so deployed players need ZERO API key setup!
   const cloudStatus = await checkCloudProxyStatus();

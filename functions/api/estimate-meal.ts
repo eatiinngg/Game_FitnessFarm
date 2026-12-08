@@ -65,13 +65,9 @@ async function discoverFlashModels(key: string, preferAccurate = false): Promise
     pushUnique(models.find((id) => id === 'gemini-flash-lite-latest'));
     for (const id of models.filter((m) => /flash-lite/i.test(m)).sort().reverse()) pushUnique(id);
   };
-  if (preferAccurate) {
-    pushFull();
-    pushLite();
-  } else {
-    pushLite();
-    pushFull();
-  }
+  pushLite();
+  pushFull();
+  void preferAccurate;
   return ordered.length > 0 ? ordered : ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 }
 

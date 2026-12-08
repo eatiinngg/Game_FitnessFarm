@@ -110,13 +110,11 @@ async function discoverFlashModels(key: string, preferAccurate = false): Promise
     }
   };
 
-  if (preferAccurate) {
-    pushFullFlash();
-    pushLiteFlash();
-  } else {
-    pushLiteFlash();
-    pushFullFlash();
-  }
+  // Always rank fast, reliable flash-lite models first (with our Taiwan RAG + 4-4-9 verifier,
+  // flash-lite responds in ~1.4s without Vercel timeouts), falling back to full flash on 404/429/timeout.
+  pushLiteFlash();
+  pushFullFlash();
+  void preferAccurate;
 
   for (const id of models.sort().reverse()) {
     pushUnique(id);
@@ -220,43 +218,63 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
   try {
     const cached = preferAccurate ? cachedAccurateModelId : cachedFastModelId;
+    const discovered = cached ? [cached] : await discoverFlashModels(apiKey, preferAccurate);
     const candidates = cached
-      ? [cached]
-      : await discoverFlashModels(apiKey, preferAccurate);
+      ? [...discovered, 'gemini-flash-lite-latest', 'gemini-flash-latest'].filter(
+          (v, idx, arr) => arr.indexOf(v) === idx,
+        )
+      : discovered;
 
     let lastError = 'Gemini 模型無法回應';
-    const timeoutMs = body.imageBase64 ? 28000 : 22000;
+    const perAttemptTimeoutMs = body.imageBase64 ? 18000 : 12000;
 
     for (const modelId of candidates.slice(0, 3)) {
-      let response = await callGenerateContent(apiKey, modelId, parts, 'minimal', timeoutMs);
+      try {
+        let response = await callGenerateContent(
+          apiKey,
+          modelId,
+          parts,
+          'minimal',
+          perAttemptTimeoutMs,
+        );
 
-      if (response.status === 400) {
-        const errText = await response.clone().text();
-        if (/thinking/i.test(errText)) {
-          response = await callGenerateContent(apiKey, modelId, parts, 'none', timeoutMs);
+        if (response.status === 400) {
+          const errText = await response.clone().text();
+          if (/thinking/i.test(errText)) {
+            response = await callGenerateContent(
+              apiKey,
+              modelId,
+              parts,
+              'none',
+              perAttemptTimeoutMs,
+            );
+          }
         }
-      }
 
-      if (response.ok) {
-        if (preferAccurate) {
-          cachedAccurateModelId = modelId;
-        } else {
-          cachedFastModelId = modelId;
+        if (response.ok) {
+          if (preferAccurate) {
+            cachedAccurateModelId = modelId;
+          } else {
+            cachedFastModelId = modelId;
+          }
+          const data = (await response.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+          return res.status(200).json({
+            ok: true,
+            modelUsed: modelId,
+            rawText,
+          });
         }
-        const data = (await response.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-        return res.status(200).json({
-          ok: true,
-          modelUsed: modelId,
-          rawText,
-        });
-      }
 
-      lastError = `${modelId} -> ${await extractErrorDetail(response)}`;
-      if (response.status !== 404 && response.status !== 429) {
-        break;
+        lastError = `${modelId} -> ${await extractErrorDetail(response)}`;
+        if (response.status !== 404 && response.status !== 429 && response.status !== 503) {
+          break;
+        }
+      } catch (attemptErr) {
+        lastError = `${modelId} -> ${attemptErr instanceof Error ? attemptErr.message : '逾時或連線異常'}`;
+        // Continue to next fallback model on timeout/abort
       }
     }
 
