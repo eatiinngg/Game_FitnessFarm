@@ -2,6 +2,7 @@ import type { RanchAnimalEntity } from '../components/FarmCanvas';
 import type {
   DaySettlementReport,
   LiveCropRecord,
+  PastureTrashRecord,
   SpiritAnimalRecord,
 } from './ranchEcology';
 import type { EstimatedMealItem } from './mealEstimator';
@@ -19,6 +20,8 @@ export interface MealLogEntry {
   encouragement: string;
   summonedNames: string[];
   cropNames: string[];
+  droppedTrashNames?: string[];
+  cleanedTrashCount?: number;
 }
 
 export interface WeightLogEntry {
@@ -51,6 +54,7 @@ export interface DefitFarmSaveData {
   animals: RanchAnimalEntity[];
   discoveredAnimalIds: string[];
   crops: LiveCropRecord[];
+  trashItems: PastureTrashRecord[];
   spirits: SpiritAnimalRecord[];
   mealLogs: MealLogEntry[];
   lastSettlement: DaySettlementReport | null;
@@ -103,6 +107,7 @@ export function createInitialSaveData(today = getLocalDateString()): DefitFarmSa
     animals: [],
     discoveredAnimalIds: [],
     crops: [],
+    trashItems: [],
     spirits: [],
     mealLogs: [],
     lastSettlement: null,
@@ -153,6 +158,7 @@ function sanitizeSaveData(raw: unknown): DefitFarmSaveData {
       ? obj.discoveredAnimalIds.filter((s): s is string => typeof s === 'string')
       : [],
     crops: Array.isArray(obj.crops) ? obj.crops : [],
+    trashItems: Array.isArray(obj.trashItems) ? obj.trashItems.slice(0, 12) : [],
     spirits: Array.isArray(obj.spirits) ? obj.spirits : [],
     mealLogs: Array.isArray(obj.mealLogs) ? obj.mealLogs.slice(0, 40) : [],
     lastSettlement: obj.lastSettlement ?? null,

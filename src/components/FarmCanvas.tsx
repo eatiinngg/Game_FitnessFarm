@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { PastureTrashRecord } from '../game/ranchEcology';
 
 export type RanchZone = 'barn' | 'field' | 'pond' | 'pasture';
 
@@ -21,11 +22,13 @@ export interface PlantedCropEntity {
 export interface FarmCanvasProps {
   animals: RanchAnimalEntity[];
   crops: PlantedCropEntity[];
+  trashItems?: PastureTrashRecord[];
   /** 0 = 荒地牧場, 1 = 萌芽綠地, 2 = 繁榮翠綠大牧場 */
   mapStage?: 0 | 1 | 2;
   celebrationTick?: number;
   onZoneTap?: (zone: RanchZone) => void;
   onAnimalTap?: (animal: RanchAnimalEntity) => void;
+  onTrashTap?: (trash: PastureTrashRecord) => void;
 }
 
 interface PixelButterfly {
@@ -149,10 +152,12 @@ const CROP_SLOTS: Array<{ nx: number; ny: number }> = [
 export function FarmCanvas({
   animals,
   crops,
+  trashItems = [],
   mapStage = 0,
   celebrationTick = 0,
   onZoneTap,
   onAnimalTap,
+  onTrashTap,
 }: FarmCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -162,6 +167,7 @@ export function FarmCanvas({
   const simsRef = useRef<Map<string, LiveAnimalSim>>(new Map());
   const animalsRef = useRef<RanchAnimalEntity[]>(animals);
   const cropsRef = useRef<PlantedCropEntity[]>(crops);
+  const trashRef = useRef<PastureTrashRecord[]>(trashItems);
   const mapStageRef = useRef<0 | 1 | 2>(mapStage);
   const drawRectRef = useRef<{ offsetX: number; offsetY: number; drawW: number; drawH: number }>({
     offsetX: 0,
@@ -233,6 +239,18 @@ export function FarmCanvas({
       }
     }
   }, [crops]);
+
+  // Preload pasture trash sprites
+  useEffect(() => {
+    trashRef.current = trashItems;
+    for (const t of trashItems) {
+      if (!imageCacheRef.current.has(t.sprite)) {
+        loadImage(t.sprite)
+          .then((img) => imageCacheRef.current.set(t.sprite, img))
+          .catch(() => {});
+      }
+    }
+  }, [trashItems]);
 
   // Celebration sparkle wave across ranch (e.g. workout / level-up / harvest)
   useEffect(() => {
@@ -387,6 +405,42 @@ export function FarmCanvas({
           cropSize,
           cropSize,
         );
+      }
+
+      // 3b. Dropped junk-food snack packages / cans on pasture grass
+      const currentTrash = trashRef.current;
+      const isTrashMessy = currentTrash.length >= 3;
+      for (let ti = 0; ti < currentTrash.length; ti++) {
+        const trash = currentTrash[ti];
+        const img = imageCacheRef.current.get(trash.sprite);
+        if (!img) continue;
+        const tx = Math.floor(offsetX + drawW * trash.nx);
+        const ty = Math.floor(offsetY + drawH * trash.ny);
+        const trashSize = 18;
+        // Soft ground shadow
+        ctx.fillStyle = 'rgba(42, 34, 24, 0.34)';
+        ctx.fillRect(tx - 6, ty + 2, 12, 3);
+        ctx.save();
+        ctx.translate(tx, ty - 6);
+        const tilt = ((ti % 3) - 1) * 0.14;
+        ctx.rotate(tilt);
+        ctx.drawImage(
+          img,
+          Math.floor(-trashSize / 2),
+          Math.floor(-trashSize / 2),
+          trashSize,
+          trashSize,
+        );
+        ctx.restore();
+
+        // Gentle stink/alert pixel puff if >= 3 trash items piled up
+        if (isTrashMessy) {
+          const puff = (elapsed * 1.8 + ti * 0.7) % 1;
+          const py = Math.floor(ty - 14 - puff * 7);
+          const px = Math.floor(tx + Math.sin(elapsed * 4 + ti) * 2);
+          ctx.fillStyle = `rgba(253, 224, 71, ${(1 - puff).toFixed(2)})`;
+          ctx.fillRect(px, py, 2, 2);
+        }
       }
 
       // 4. Update & Y-sort all roaming animals
@@ -600,6 +654,17 @@ export function FarmCanvas({
           onAnimalTap?.(found);
           return;
         }
+      }
+    }
+
+    // Hit-test dropped trash items next
+    for (let ti = trashRef.current.length - 1; ti >= 0; ti--) {
+      const trash = trashRef.current[ti];
+      const tx = offsetX + drawW * trash.nx;
+      const ty = offsetY + drawH * trash.ny - 6;
+      if (Math.hypot(lx - tx, ly - ty) <= 13) {
+        onTrashTap?.(trash);
+        return;
       }
     }
 

@@ -152,3 +152,18 @@ export function playRevive(): void {
     { freq: 1318.5, startOffset: 0.42, duration: 0.24, type: 'triangle', gain: 0.12 },
   ]);
 }
+
+export function playTrashDrop(): void {
+  playSequence([
+    { freq: 330, startOffset: 0, duration: 0.07, type: 'triangle', gain: 0.09 },
+    { freq: 246.94, startOffset: 0.07, duration: 0.12, type: 'triangle', gain: 0.09 },
+  ]);
+}
+
+export function playCleanup(): void {
+  playSequence([
+    { freq: 587.33, startOffset: 0, duration: 0.06, type: 'triangle', gain: 0.1 },
+    { freq: 880, startOffset: 0.055, duration: 0.07, type: 'square', gain: 0.07 },
+    { freq: 1174.66, startOffset: 0.12, duration: 0.14, type: 'triangle', gain: 0.1 },
+  ]);
+}

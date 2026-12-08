@@ -20,10 +20,12 @@ import {
 import type {
   DaySettlementReport,
   LiveCropRecord,
+  PastureTrashRecord,
   SpiritAnimalRecord,
 } from '../game/ranchEcology';
 import { playTap } from '../game/sfx';
 import type { MealLogEntry } from '../game/storage';
+import { resolveFoodItemIcon } from '../game/taiwanFoodKnowledge';
 
 export type DrawerTab = 'meal' | 'checkin' | 'encyclopedia' | 'settings';
 
@@ -37,6 +39,7 @@ export interface FarmDrawerProps {
   mapStage: 0 | 1 | 2;
   mapPreviewOverride: 0 | 1 | 2 | null;
   crops: LiveCropRecord[];
+  trashItems: PastureTrashRecord[];
   isCropRepMode: boolean;
   cropSpeciesCount: number;
   discoveredAnimalIds: Set<string>;
@@ -59,6 +62,7 @@ export interface FarmDrawerProps {
   onSimulateNextDay: () => void;
   onSeedTestAnimals: () => void;
   onSeedTestCrops15: () => void;
+  onSeedTestTrash3: () => void;
   onCycleMapPreview: () => void;
   onResetTestRanch: () => void;
   onExportSave: () => string;
@@ -164,6 +168,7 @@ export function FarmDrawer({
   mapStage,
   mapPreviewOverride,
   crops,
+  trashItems,
   isCropRepMode,
   cropSpeciesCount,
   discoveredAnimalIds,
@@ -186,6 +191,7 @@ export function FarmDrawer({
   onSimulateNextDay,
   onSeedTestAnimals,
   onSeedTestCrops15,
+  onSeedTestTrash3,
   onCycleMapPreview,
   onResetTestRanch,
   onExportSave,
@@ -202,6 +208,7 @@ export function FarmDrawer({
   const [isEstimating, setIsEstimating] = useState(false);
   const [estimate, setEstimate] = useState<MealEstimateResult | null>(null);
   const [editableKcal, setEditableKcal] = useState('');
+  const [portionScale, setPortionScale] = useState<number>(1);
 
   // Weight input state
   const [weightInput, setWeightInput] = useState(currentWeight ? String(currentWeight) : '');
@@ -308,19 +315,56 @@ export function FarmDrawer({
         memory: memoryContext,
       });
       setEstimate(result);
+      setPortionScale(1);
       setEditableKcal(String(result.totalCalories));
     } finally {
       setIsEstimating(false);
     }
   };
 
+  const handleApplyPortionScale = (scale: number) => {
+    if (!estimate) return;
+    playTap();
+    setPortionScale(scale);
+    setEditableKcal(String(Math.round(estimate.totalCalories * scale)));
+  };
+
   const handleConfirmMeal = () => {
     if (!estimate) return;
     const kcal = Math.max(0, Math.round(Number(editableKcal) || estimate.totalCalories));
-    onCommitMeal(estimate, kcal);
+    const scaledEstimate: MealEstimateResult =
+      portionScale === 1
+        ? estimate
+        : {
+            ...estimate,
+            totalCalories: kcal,
+            totalProteinG:
+              estimate.totalProteinG !== undefined
+                ? Math.round(estimate.totalProteinG * portionScale)
+                : undefined,
+            totalCarbsG:
+              estimate.totalCarbsG !== undefined
+                ? Math.round(estimate.totalCarbsG * portionScale)
+                : undefined,
+            totalFatG:
+              estimate.totalFatG !== undefined
+                ? Math.round(estimate.totalFatG * portionScale)
+                : undefined,
+            items: estimate.items.map((it) => ({
+              ...it,
+              portion: `${it.portion} ×${portionScale}`,
+              calories: Math.round(it.calories * portionScale),
+              grams: it.grams ? Math.round(it.grams * portionScale) : undefined,
+              proteinG: it.proteinG !== undefined ? Math.round(it.proteinG * portionScale) : undefined,
+              carbsG: it.carbsG !== undefined ? Math.round(it.carbsG * portionScale) : undefined,
+              fatG: it.fatG !== undefined ? Math.round(it.fatG * portionScale) : undefined,
+            })),
+          };
+    onCommitMeal(scaledEstimate, kcal);
     setMealText('');
     clearPhoto();
     setEstimate(null);
+    setPortionScale(1);
     setEditableKcal('');
   };
 
@@ -605,15 +649,20 @@ export function FarmDrawer({
                     {estimate && (
                       <div className="rpg-card p-2.5 flex flex-col gap-2 bg-[#fffdf6]">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1 min-w-0">
+                          <div className="flex items-center gap-1 flex-wrap min-w-0">
                             <span className="text-[11px] font-bold text-emerald-800 truncate">
                               {estimate.source === 'gemini'
                                 ? `${estimate.viaCloudProxy ? '☁️ 雲端 AI' : '✨ Gemini AI'}${estimate.modelUsed ? ` (${estimate.modelUsed})` : ''}`
-                                : '📋 台灣詞庫估算結果'}
+                                : '📋 台灣營養標準詞庫'}
                             </span>
+                            {(estimate.usedKnowledgeCount ?? 0) > 0 && (
+                              <span className="shrink-0 text-[9px] px-1 py-0.5 bg-amber-100 border border-amber-600 text-amber-950">
+                                📚 台灣基準×{estimate.usedKnowledgeCount}
+                              </span>
+                            )}
                             {estimate.usedMemory && (
                               <span className="shrink-0 text-[9px] px-1 py-0.5 bg-sky-100 border border-sky-600 text-sky-900">
-                                🧠 結合記憶
+                                🧠 記憶
                               </span>
                             )}
                           </div>
@@ -629,32 +678,112 @@ export function FarmDrawer({
                           </div>
                         </div>
 
-                        <ul className="text-[11px] text-[#4a2b17] flex flex-col gap-0.5 border-y border-[#e6cda0] py-1">
-                          {estimate.items.map((it, idx) => (
-                            <li key={idx} className="flex items-center justify-between gap-2">
-                              <span className="truncate">
-                                • {it.name}（{it.portion}）
-                              </span>
-                              <span className="font-pixel-en text-[8px] text-[#7a5230] shrink-0">
-                                {it.calories}kcal
-                              </span>
-                            </li>
-                          ))}
+                        {/* 一鍵微調份量倍率 + 三大營養素 4-4-9 摘要 */}
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap bg-[#f8edd7] border border-[#d6b785] px-1.5 py-1">
+                          <div className="flex items-center gap-1">
+                            <span className="text-[9px] text-[#6b4220] font-bold">份量微調：</span>
+                            {[0.5, 0.75, 1, 1.25, 1.5].map((sc) => (
+                              <button
+                                key={sc}
+                                type="button"
+                                onClick={() => handleApplyPortionScale(sc)}
+                                className={`font-pixel-en text-[8px] px-1 py-0.5 border cursor-pointer ${
+                                  portionScale === sc
+                                    ? 'bg-[#5a3825] text-amber-100 border-[#3a2316]'
+                                    : 'bg-[#fffaf0] text-[#5a3825] border-[#b98d52]'
+                                }`}
+                              >
+                                {sc}x
+                              </button>
+                            ))}
+                          </div>
+                          {estimate.totalProteinG !== undefined && (
+                            <span className="text-[10px] text-[#5a3825] font-bold">
+                              蛋{Math.round((estimate.totalProteinG ?? 0) * portionScale)}g · 醣
+                              {Math.round((estimate.totalCarbsG ?? 0) * portionScale)}g · 脂
+                              {Math.round((estimate.totalFatG ?? 0) * portionScale)}g
+                            </span>
+                          )}
+                        </div>
+
+                        <ul className="text-[11px] text-[#4a2b17] flex flex-col gap-1 border-y border-[#e6cda0] py-1.5">
+                          {estimate.items.map((it, idx) => {
+                            const iconSrc = it.icon ?? resolveFoodItemIcon(it.name, it.junkId);
+                            const scaledItemKcal = Math.round(it.calories * portionScale);
+                            const scaledGrams = it.grams ? Math.round(it.grams * portionScale) : null;
+                            return (
+                              <li key={idx} className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                  <img
+                                    src={iconSrc}
+                                    alt={it.name}
+                                    className="pixel-art w-6 h-6 object-contain shrink-0 bg-[#fff5dc] border border-[#d9be92] p-0.5 rounded-sm"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate font-bold leading-tight">
+                                      {it.name}
+                                      <span className="font-normal text-[#7a5534]">
+                                        （{it.portion}
+                                        {scaledGrams ? ` 約${scaledGrams}g` : ''}）
+                                      </span>
+                                    </div>
+                                    {(it.proteinG !== undefined || it.note) && (
+                                      <div className="text-[9px] text-[#8a653d] truncate">
+                                        {it.proteinG !== undefined
+                                          ? `蛋${Math.round(it.proteinG * portionScale)} 醣${Math.round((it.carbsG ?? 0) * portionScale)} 脂${Math.round((it.fatG ?? 0) * portionScale)}`
+                                          : ''}
+                                        {it.proteinG !== undefined && it.note ? ' · ' : ''}
+                                        {it.note ?? ''}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <span className="font-pixel-en text-[8px] text-[#7a5230] shrink-0">
+                                  {scaledItemKcal}kcal
+                                </span>
+                              </li>
+                            );
+                          })}
                         </ul>
 
                         {(estimate.proteinTags.length > 0 || estimate.cropIds.length > 0) && (
-                          <div className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-400 px-2 py-1">
-                            🎉 本餐將召喚：
-                            {estimate.proteinTags.length > 0 && (
-                              <span className="font-bold"> 牧場動物 ×{estimate.proteinTags.length}</span>
+                          <div className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-400 px-2 py-1 flex flex-col gap-0.5">
+                            <div>
+                              🎉 本餐將召喚：
+                              {estimate.proteinTags.length > 0 && (
+                                <span className="font-bold"> 牧場動物 ×{estimate.proteinTags.length}</span>
+                              )}
+                              {estimate.cropIds.length > 0 && (
+                                <span className="font-bold">
+                                  {' '}
+                                  農田作物（
+                                  {estimate.cropIds.map((id) => CROP_BY_ID[id]?.name ?? id).join('、')}）
+                                </span>
+                              )}
+                            </div>
+                            {estimate.cropIds.length > 0 && trashItems.length > 0 && (
+                              <div className="text-[10px] text-emerald-800">
+                                🧹 吃蔬果同時順手幫牧場清掉 {Math.min(trashItems.length, estimate.cropIds.length)} 個草地包裝！
+                              </div>
                             )}
-                            {estimate.cropIds.length > 0 && (
-                              <span className="font-bold">
-                                {' '}
-                                農田作物（
-                                {estimate.cropIds.map((id) => CROP_BY_ID[id]?.name ?? id).join('、')}）
-                              </span>
-                            )}
+                          </div>
+                        )}
+
+                        {estimate.junkItems.length > 0 && (
+                          <div className="text-[10px] text-amber-950 bg-amber-50 border border-amber-400 px-2 py-1 flex items-center gap-1.5">
+                            <div className="flex items-center -space-x-1 shrink-0">
+                              {estimate.junkItems.slice(0, 3).map((j) => (
+                                <img
+                                  key={j.junkId}
+                                  src={j.sprite}
+                                  alt={j.name}
+                                  className="pixel-art w-5 h-5 object-contain"
+                                />
+                              ))}
+                            </div>
+                            <span className="leading-snug">
+                              草地會掉下「{estimate.junkItems.map((j) => j.name).join('、')}」包裝（吃菜清 1 個、運動清 2 個，堆滿 3 個跨日多耗 1 株菜喔）
+                            </span>
                           </div>
                         )}
 
@@ -678,7 +807,7 @@ export function FarmDrawer({
                       </div>
                     )}
 
-                    {/* 今日飲食明細（永久存檔） */}
+                    {/* 今日飲食明細（永久存檔＋自動配對像素食物圖示） */}
                     <div className="rpg-wood-panel p-2 flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-[#5a3825]">
@@ -695,40 +824,81 @@ export function FarmDrawer({
                         </p>
                       ) : (
                         <div className="flex flex-col gap-1.5">
-                          {todayMealLogs.map((log) => (
-                            <div
-                              key={log.id}
-                              className="bg-[#fffaf0] border border-[#b98d52] px-2 py-1.5 flex flex-col gap-0.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-bold text-[#3f2616] truncate">
-                                  {log.time} · {log.items.map((it) => it.name).join('＋')}
-                                </span>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <span className="font-pixel-en text-[8px] text-amber-800">
-                                    {log.totalCalories}kcal
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      playTap();
-                                      onDeleteMealLog(log.id);
-                                    }}
-                                    title="刪除此筆紀錄"
-                                    className="text-[10px] px-1 bg-rose-50 border border-rose-300 text-rose-800 cursor-pointer"
-                                  >
-                                    ×
-                                  </button>
+                          {todayMealLogs.map((log) => {
+                            const logP = log.items.reduce((s, i) => s + (i.proteinG ?? 0), 0);
+                            const logC = log.items.reduce((s, i) => s + (i.carbsG ?? 0), 0);
+                            const logF = log.items.reduce((s, i) => s + (i.fatG ?? 0), 0);
+                            const hasMacros = logP + logC + logF > 0;
+                            return (
+                              <div
+                                key={log.id}
+                                className="bg-[#fffaf0] border border-[#b98d52] px-2 py-1.5 flex items-start gap-2"
+                              >
+                                {/* 自動配對的像素食物圖示列 */}
+                                <div className="flex items-center -space-x-1.5 shrink-0 pt-0.5">
+                                  {log.items.slice(0, 3).map((it, i) => (
+                                    <img
+                                      key={i}
+                                      src={it.icon ?? resolveFoodItemIcon(it.name, it.junkId)}
+                                      alt={it.name}
+                                      title={it.name}
+                                      className="pixel-art w-7 h-7 object-contain bg-[#fff4d8] border border-[#cfa974] rounded-sm p-0.5"
+                                    />
+                                  ))}
+                                </div>
+
+                                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="text-[11px] font-bold text-[#3f2616] truncate">
+                                      {log.time} · {log.items.map((it) => it.name).join('＋')}
+                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <span className="font-pixel-en text-[8px] text-amber-800">
+                                        {log.totalCalories}kcal
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playTap();
+                                          onDeleteMealLog(log.id);
+                                        }}
+                                        title="刪除此筆紀錄"
+                                        className="text-[10px] px-1 bg-rose-50 border border-rose-300 text-rose-800 cursor-pointer"
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {hasMacros && (
+                                    <div className="text-[9px] text-[#8a653d]">
+                                      蛋 {logP}g · 醣 {logC}g · 脂 {logF}g
+                                    </div>
+                                  )}
+                                  {(log.summonedNames.length > 0 ||
+                                    log.cropNames.length > 0 ||
+                                    (log.cleanedTrashCount ?? 0) > 0 ||
+                                    (log.droppedTrashNames?.length ?? 0) > 0) && (
+                                    <div className="text-[10px] text-emerald-800 flex flex-wrap gap-x-1.5">
+                                      {log.summonedNames.length > 0 && (
+                                        <span>🐾 {log.summonedNames.join('、')}</span>
+                                      )}
+                                      {log.cropNames.length > 0 && (
+                                        <span>🌱 {log.cropNames.join('、')}</span>
+                                      )}
+                                      {(log.cleanedTrashCount ?? 0) > 0 && (
+                                        <span>🧹 清掉{log.cleanedTrashCount}個包裝</span>
+                                      )}
+                                      {(log.droppedTrashNames?.length ?? 0) > 0 && (
+                                        <span className="text-amber-800">
+                                          🍟 掉落：{log.droppedTrashNames!.join('、')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
-                              {(log.summonedNames.length > 0 || log.cropNames.length > 0) && (
-                                <div className="text-[10px] text-emerald-800">
-                                  {log.summonedNames.length > 0 && `🐾 ${log.summonedNames.join('、')} `}
-                                  {log.cropNames.length > 0 && `🌱 ${log.cropNames.join('、')}`}
-                                </div>
-                              )}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -787,10 +957,28 @@ export function FarmDrawer({
                             完成運動 / 達標步數
                           </h3>
                           <p className="text-[10px] text-[#7a5534]">
-                            累計運動 {workoutCount} 次 · 現有復活能量 ⚡{reviveTokens}（每次運動 +1⚡，可復活生靈區夥伴！）
+                            累計運動 {workoutCount} 次 · 現有復活能量 ⚡{reviveTokens}（每次運動 +1⚡、並清掉 2 個草地零食包裝！）
                           </p>
                         </div>
                       </div>
+
+                      {trashItems.length > 0 && (
+                        <div className="bg-amber-50 border border-amber-400 px-2 py-1 text-[10px] text-amber-950 flex items-center gap-1.5">
+                          <div className="flex items-center -space-x-1 shrink-0">
+                            {trashItems.slice(0, 4).map((t) => (
+                              <img
+                                key={t.id}
+                                src={t.sprite}
+                                alt={t.name}
+                                className="pixel-art w-5 h-5 object-contain"
+                              />
+                            ))}
+                          </div>
+                          <span>
+                            草地上有 <b>{trashItems.length}</b> 個零食包裝，現在完成 1 次運動馬上清掉 {Math.min(2, trashItems.length)} 個！
+                          </span>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 gap-1.5">
                         {WORKOUT_OPTIONS.map((opt) => (
@@ -1129,7 +1317,7 @@ export function FarmDrawer({
                         <div>今日吃菜：{ateVeggieToday ? '✅ 有' : '❌ 尚無'}</div>
                         <div>連沒吃菜：{noVeggieStreak} 天</div>
                         <div>田裡：{crops.length} 株（{cropSpeciesCount} 種）</div>
-                        <div>生靈區：😇 {spirits.length} 隻</div>
+                        <div>生靈區：😇 {spirits.length} 隻 · 垃圾 🧹{trashItems.length}</div>
                         <div className="col-span-2">
                           牧場演化：{MAP_STAGE_NAMES[mapStage]}
                           {mapPreviewOverride !== null ? '（預覽鎖定中）' : '（隨繁榮自動演化）'}
@@ -1164,19 +1352,27 @@ export function FarmDrawer({
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
+                          onClick={onSeedTestTrash3}
+                          className="py-1.5 px-2 bg-amber-50 hover:bg-amber-100 text-amber-950 font-bold text-[11px] border-2 border-amber-700 cursor-pointer"
+                        >
+                          🍟 草地掉 3 包零食
+                        </button>
+                        <button
+                          type="button"
                           onClick={onCycleMapPreview}
                           className="py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold text-[11px] border-2 border-emerald-700 cursor-pointer"
                         >
                           🌿 切換綠地演化預覽
                         </button>
-                        <button
-                          type="button"
-                          onClick={onResetTestRanch}
-                          className="py-1.5 px-2 bg-rose-100 hover:bg-rose-200 text-rose-900 font-bold text-[11px] border-2 border-rose-700 cursor-pointer"
-                        >
-                          🔄 清空存檔重置
-                        </button>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={onResetTestRanch}
+                        className="w-full py-1.5 px-2 bg-rose-100 hover:bg-rose-200 text-rose-900 font-bold text-[11px] border-2 border-rose-700 cursor-pointer"
+                      >
+                        🔄 清空存檔重置
+                      </button>
 
                       {lastSettlement && (
                         <div className="bg-[#f7f2e4] border-2 border-[#8c5e35] p-2 text-[11px] text-[#3f2616] flex flex-col gap-1">
@@ -1195,6 +1391,11 @@ export function FarmDrawer({
                               ? `消耗 1 株「${lastSettlement.randomConsumedCropName}」`
                               : '田裡無菜可消耗'}
                           </div>
+                          {lastSettlement.trashExtraConsumedCropName && (
+                            <div className="text-amber-900 font-bold">
+                              • 草地零食包裝 ≥ 3 個：額外消耗 1 株「{lastSettlement.trashExtraConsumedCropName}」
+                            </div>
+                          )}
                           {lastSettlement.expiredCropNames.length > 0 && (
                             <div>
                               • 滿 3 天壽命消失：{lastSettlement.expiredCropNames.join('、')}（共{' '}
@@ -1231,9 +1432,9 @@ export function FarmDrawer({
                   className="font-pixel-en text-[8px] text-[#7a5534] cursor-pointer select-none"
                   title="DefitFarm 版本"
                 >
-                  DefitFarm v1.1{devModeUnlocked ? ' [DEV]' : ''}
+                  DefitFarm v1.2{devModeUnlocked ? ' [DEV]' : ''}
                 </button>
-                <span>45種動物全圖鑑・運動復活・雲端AI</span>
+                <span>台灣公式AI・180+像素食物・草地大掃除</span>
               </footer>
             </div>
           )}

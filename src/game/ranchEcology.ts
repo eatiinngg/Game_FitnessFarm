@@ -17,12 +17,25 @@ export interface SpiritAnimalRecord {
   reason: string;
 }
 
+export interface PastureTrashRecord {
+  id: string;
+  junkId: string;
+  name: string;
+  sprite: string;
+  droppedOnDay: number;
+  /** Normalized pasture coordinate (0..1) */
+  nx: number;
+  ny: number;
+}
+
 export interface DaySettlementReport {
   fromDay: number;
   toDay: number;
   ateVeggieYesterday: boolean;
   noVeggieStreakAfter: number;
   randomConsumedCropName: string | null;
+  trashCountAtSettlement?: number;
+  trashExtraConsumedCropName?: string | null;
   expiredCropNames: string[];
   remainingCropsCount: number;
   departedAnimal: SpiritAnimalRecord | null;
@@ -31,6 +44,24 @@ export interface DaySettlementReport {
 
 export const MAX_FIELD_SLOTS = 12;
 export const CROP_MAX_LIFESPAN_DAYS = 3;
+export const MAX_PASTURE_TRASH = 12;
+export const TRASH_PENALTY_THRESHOLD = 3;
+
+export function pickPastureTrashPoint(existing: PastureTrashRecord[]): { nx: number; ny: number } {
+  for (let tries = 0; tries < 20; tries++) {
+    const nx = 0.2 + Math.random() * 0.62;
+    const ny = 0.39 + Math.random() * 0.37;
+    const inField = nx < 0.35 && ny > 0.41 && ny < 0.6;
+    const inPond = nx > 0.64 && ny > 0.4 && ny < 0.61;
+    if (inField || inPond) continue;
+    const tooClose = existing.some((t) => Math.hypot(t.nx - nx, t.ny - ny) < 0.085);
+    if (!tooClose) return { nx, ny };
+  }
+  return {
+    nx: 0.38 + Math.random() * 0.26,
+    ny: 0.62 + Math.random() * 0.14,
+  };
+}
 
 /**
  * 決定左側 12 格農田要畫哪些作物：
@@ -85,6 +116,7 @@ export function settleNextDay(input: {
   noVeggieStreak: number;
   animals: RanchAnimalEntity[];
   crops: LiveCropRecord[];
+  trashCount?: number;
 }): {
   nextDay: number;
   nextNoVeggieStreak: number;
@@ -96,14 +128,23 @@ export function settleNextDay(input: {
   const nextDay = input.currentDay + 1;
   const nextNoVeggieStreak = input.ateVeggieToday ? 0 : input.noVeggieStreak + 1;
   const hadVeggieBeforeFeed = input.crops.length > 0;
+  const trashCount = Math.max(0, input.trashCount ?? 0);
 
-  // Step 1: Daily random crop consumption (1 random crop dies/eaten per day if any exist)
+  // Step 1: Daily random crop consumption (1 random crop eaten per day if any exist)
   const workingCrops = [...input.crops];
   let randomConsumedCropName: string | null = null;
   if (workingCrops.length > 0) {
     const rmIdx = pickRandomIndex(workingCrops.length);
     const [removed] = workingCrops.splice(rmIdx, 1);
     randomConsumedCropName = removed.name;
+  }
+
+  // Step 1b (Option A Junk Food Gentle Rule): If >= 3 trash items remain on pasture, consume 1 extra veggie
+  let trashExtraConsumedCropName: string | null = null;
+  if (trashCount >= TRASH_PENALTY_THRESHOLD && workingCrops.length > 0) {
+    const extraIdx = pickRandomIndex(workingCrops.length);
+    const [extraRemoved] = workingCrops.splice(extraIdx, 1);
+    trashExtraConsumedCropName = extraRemoved.name;
   }
 
   // Step 2: Age remaining crops +1 day, expire any that hit lifespan (3 days)
@@ -173,6 +214,8 @@ export function settleNextDay(input: {
   let warningText: string | null = null;
   if (nextNoVeggieStreak === 2) {
     warningText = '⚠️ 已連續 2 天沒吃菜囉！明天再沒吃菜，特別動物就會餓肚子進入生靈區！';
+  } else if (trashCount >= TRASH_PENALTY_THRESHOLD) {
+    warningText = `🧹 草地上有 ${trashCount} 個零食包裝，跨日多耗了 1 株菜！吃蔬果或運動就能大掃除喔！`;
   } else if (nextCrops.length === 0 && nextAnimals.length > 0) {
     warningText = '⚠️ 田裡目前是空的（0 株菜），記得吃點蔬菜水果補糧喔！';
   }
@@ -183,6 +226,8 @@ export function settleNextDay(input: {
     ateVeggieYesterday: input.ateVeggieToday,
     noVeggieStreakAfter: nextNoVeggieStreak,
     randomConsumedCropName,
+    trashCountAtSettlement: trashCount,
+    trashExtraConsumedCropName,
     expiredCropNames,
     remainingCropsCount: nextCrops.length,
     departedAnimal: newSpirit,

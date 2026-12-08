@@ -7,3 +7,4 @@ dist-ssr
 .env
 .env.*
 素材_byGemini
+snack_ref_fetcher

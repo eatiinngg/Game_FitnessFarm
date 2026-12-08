@@ -16,13 +16,18 @@ import {
 } from './game/farmCatalog';
 import type { MealEstimateResult, MealMemoryContext } from './game/mealEstimator';
 import {
+  MAX_PASTURE_TRASH,
+  pickPastureTrashPoint,
   selectDisplayedFieldCrops,
   settleNextDay,
+  TRASH_PENALTY_THRESHOLD,
   type LiveCropRecord,
+  type PastureTrashRecord,
 } from './game/ranchEcology';
 import {
   isMuted,
   playAnimalSummon,
+  playCleanup,
   playHarvest,
   playLevelUp,
   playMealLog,
@@ -30,10 +35,12 @@ import {
   playRevive,
   playSpiritDepart,
   playTap,
+  playTrashDrop,
   playWeightLog,
   playWorkout,
   setMuted,
 } from './game/sfx';
+import { JUNK_BY_ID } from './game/taiwanFoodKnowledge';
 import {
   clearSaveData,
   createInitialSaveData,
@@ -137,6 +144,7 @@ function bootstrapSaveWithRollover(): {
       noVeggieStreak: working.noVeggieStreak,
       animals: working.animals,
       crops: working.crops,
+      trashCount: working.trashItems.length,
     });
     if (res.newSpirit) {
       departedCount += 1;
@@ -235,6 +243,7 @@ export function App() {
       currentWeight: save.weightKg,
       cropCount: save.crops.length,
       noVeggieStreak: save.noVeggieStreak,
+      trashCount: save.trashItems.length,
     };
   }, [save, todayMealLogs]);
 
@@ -427,6 +436,33 @@ export function App() {
     const ateVeggieNow = result.cropIds.length > 0;
     const streakInfo = updateCheckInStreak(save, todayDateStr);
 
+    // Option A Trash Ecology: eating veggies cleans existing trash (1 per distinct veggie/fruit planted)
+    let workingTrash = [...save.trashItems];
+    const cleanedTrashCount =
+      newCrops.length > 0 && workingTrash.length > 0
+        ? Math.min(workingTrash.length, newCrops.length)
+        : 0;
+    if (cleanedTrashCount > 0) {
+      workingTrash = workingTrash.slice(cleanedTrashCount);
+    }
+
+    // Eating junk food drops matching snack package(s) onto the pasture grass
+    const droppedTrashNames: string[] = [];
+    for (const j of result.junkItems) {
+      if (workingTrash.length >= MAX_PASTURE_TRASH) break;
+      const pt = pickPastureTrashPoint(workingTrash);
+      workingTrash.push({
+        id: `trash-${j.junkId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        junkId: j.junkId,
+        name: j.name,
+        sprite: j.sprite,
+        droppedOnDay: save.currentDay,
+        nx: pt.nx,
+        ny: pt.ny,
+      });
+      droppedTrashNames.push(j.name);
+    }
+
     const newLog: MealLogEntry = {
       id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       date: todayDateStr,
@@ -437,6 +473,8 @@ export function App() {
       encouragement: result.encouragement,
       summonedNames: summonedAnimals.map((a) => a.name),
       cropNames: newCrops.map((c) => c.name),
+      droppedTrashNames: droppedTrashNames.length > 0 ? droppedTrashNames : undefined,
+      cleanedTrashCount: cleanedTrashCount > 0 ? cleanedTrashCount : undefined,
     };
 
     const draft: DefitFarmSaveData = {
@@ -450,11 +488,12 @@ export function App() {
       eatenCropIdsToday: Array.from(eatenSetToday),
       animals: [...save.animals, ...summonedAnimals],
       crops: [...save.crops, ...newCrops],
+      trashItems: workingTrash,
       mealLogs: [newLog, ...save.mealLogs].slice(0, 40),
     };
 
-    const rewardExp = 25 + summonedAnimals.length * 10 + newCrops.length * 8;
-    const rewardCoins = 12 + summonedAnimals.length * 6 + newCrops.length * 5;
+    const rewardExp = 25 + summonedAnimals.length * 10 + newCrops.length * 8 + cleanedTrashCount * 4;
+    const rewardCoins = 12 + summonedAnimals.length * 6 + newCrops.length * 5 + cleanedTrashCount * 3;
 
     setDrawerOpen(false);
 
@@ -465,16 +504,29 @@ export function App() {
     if (newCrops.length > 0) {
       summaryParts.push(`種出了 ${newCrops.map((c) => c.name).join('、')}`);
     }
+    if (cleanedTrashCount > 0) {
+      summaryParts.push(`順手清掉了草地 ${cleanedTrashCount} 個包裝 🧹`);
+    }
+    if (droppedTrashNames.length > 0) {
+      summaryParts.push(`草地掉落了「${droppedTrashNames.join('、')}」（吃菜或運動可大掃除喔～）`);
+    }
+
+    const chosenSfx =
+      summonedAnimals.length > 0
+        ? playAnimalSummon
+        : cleanedTrashCount > 0
+          ? playCleanup
+          : newCrops.length > 0
+            ? playHarvest
+            : droppedTrashNames.length > 0
+              ? playTrashDrop
+              : playMealLog;
 
     commitProgressWithMilestones(
       draft,
       rewardExp,
       rewardCoins,
-      summonedAnimals.length > 0
-        ? playAnimalSummon
-        : newCrops.length > 0
-          ? playHarvest
-          : playMealLog,
+      chosenSfx,
       `${summaryParts.join('，')}！`,
     );
   };
@@ -516,23 +568,32 @@ export function App() {
   const handleCommitWorkout = (label: string, expReward: number, coinReward: number) => {
     const streakInfo = updateCheckInStreak(save, todayDateStr);
     const nextTokens = save.reviveTokens + 1;
+    // Option A: Each workout sweeps up to 2 junk-food packages from the pasture!
+    const cleanedCount = Math.min(2, save.trashItems.length);
+    const nextTrash = cleanedCount > 0 ? save.trashItems.slice(cleanedCount) : save.trashItems;
+
     const draft: DefitFarmSaveData = {
       ...save,
       ...streakInfo,
       workoutCount: save.workoutCount + 1,
       reviveTokens: nextTokens,
+      trashItems: nextTrash,
     };
 
+    const cleanupNote =
+      cleanedCount > 0 ? ` 🧹 並大掃除清掉 ${cleanedCount} 個零食包裝！` : '';
     const spiritHint =
-      save.spirits.length > 0 ? `（＋1⚡ 復活能量，現有 ${nextTokens} 點，可去生靈區復活夥伴！）` : '（＋1⚡ 運動復活能量）';
+      save.spirits.length > 0
+        ? `（＋1⚡ 復活能量，現有 ${nextTokens} 點，可去生靈區復活夥伴！）`
+        : '（＋1⚡ 運動復活能量）';
 
     setDrawerOpen(false);
     commitProgressWithMilestones(
       draft,
-      expReward,
-      coinReward,
-      playWorkout,
-      `完成「${label}」！獲得 +${expReward} EXP、+${coinReward} 金幣${spiritHint}`,
+      expReward + cleanedCount * 5,
+      coinReward + cleanedCount * 3,
+      cleanedCount > 0 ? playCleanup : playWorkout,
+      `完成「${label}」！獲得 +${expReward + cleanedCount * 5} EXP、+${coinReward + cleanedCount * 3} 金幣${spiritHint}${cleanupNote}`,
     );
   };
 
@@ -584,6 +645,7 @@ export function App() {
       noVeggieStreak: save.noVeggieStreak,
       animals: save.animals,
       crops: save.crops,
+      trashCount: save.trashItems.length,
     });
 
     setSave((prev) => ({
@@ -611,15 +673,46 @@ export function App() {
       const eatenNote = outcome.report.randomConsumedCropName
         ? `消耗「${outcome.report.randomConsumedCropName}」`
         : '無菜可消耗';
+      const trashExtraNote = outcome.report.trashExtraConsumedCropName
+        ? `＋草地垃圾過多額外消耗「${outcome.report.trashExtraConsumedCropName}」`
+        : '';
       const expNote =
         outcome.report.expiredCropNames.length > 0
           ? `，滿3天到期 ${outcome.report.expiredCropNames.length} 株`
           : '';
       showBanner(
-        `📅 進入第 ${outcome.nextDay} 天：${eatenNote}${expNote}，田裡剩 ${outcome.report.remainingCropsCount} 株！`,
-        false,
+        `📅 進入第 ${outcome.nextDay} 天：${eatenNote}${trashExtraNote}${expNote}，田裡剩 ${outcome.report.remainingCropsCount} 株！`,
+        Boolean(outcome.report.trashExtraConsumedCropName),
       );
     }
+  };
+
+  const handleSeedTestTrash3 = () => {
+    playTrashDrop();
+    const demoIds = ['huaxiazi', 'bubble-milk-tea', 'cadina-koloko'];
+    setSave((prev) => {
+      const nextTrash = [...prev.trashItems];
+      for (const id of demoIds) {
+        if (nextTrash.length >= MAX_PASTURE_TRASH) break;
+        const spec = JUNK_BY_ID[id];
+        if (!spec) continue;
+        const pt = pickPastureTrashPoint(nextTrash);
+        nextTrash.push({
+          id: `seed-trash-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          junkId: spec.id,
+          name: spec.name,
+          sprite: spec.sprite,
+          droppedOnDay: prev.currentDay,
+          nx: pt.nx,
+          ny: pt.ny,
+        });
+      }
+      return { ...prev, trashItems: nextTrash };
+    });
+    showBanner(
+      `🍟 已在草地放入 3 個測試零食包裝！堆滿 ${TRASH_PENALTY_THRESHOLD} 個跨日會多耗 1 株菜，吃菜或運動可清掉喔！`,
+      true,
+    );
   };
 
   const handleSeedTestAnimals = () => {
@@ -726,6 +819,14 @@ export function App() {
     showBanner(`${categoryNote}【${animal.name}】— ${animal.summonedBy}！`, false);
   };
 
+  const handleTrashTap = (trash: PastureTrashRecord) => {
+    playTap();
+    showBanner(
+      `🧹 草地上的「${trash.name}」包裝！吃 1 種蔬果清 1 個、運動 1 次清 2 個（堆滿 ${TRASH_PENALTY_THRESHOLD} 個跨日會多耗 1 株菜喔）`,
+      save.trashItems.length >= TRASH_PENALTY_THRESHOLD,
+    );
+  };
+
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
@@ -740,10 +841,12 @@ export function App() {
         <FarmCanvas
           animals={save.animals}
           crops={fieldView.displayed}
+          trashItems={save.trashItems}
           mapStage={activeMapStage}
           celebrationTick={celebrationTick}
           onZoneTap={handleZoneTap}
           onAnimalTap={handleAnimalTap}
+          onTrashTap={handleTrashTap}
         />
 
         {/* 頂部極簡懸浮狀態列 */}
@@ -761,6 +864,7 @@ export function App() {
           unlockedCount={discoveredAnimalIds.size}
           totalCreatures={FARM_CREATURE_CATALOG.length}
           spiritCount={save.spirits.length}
+          trashCount={save.trashItems.length}
           coins={save.coins}
           muted={muted}
           onToggleMute={handleToggleMute}
@@ -772,6 +876,11 @@ export function App() {
           onOpenSpiritSanctuary={() => {
             playTap();
             setActiveTab('encyclopedia');
+            setDrawerOpen(true);
+          }}
+          onOpenTrashInfo={() => {
+            playTap();
+            setActiveTab('checkin');
             setDrawerOpen(true);
           }}
         />
@@ -800,6 +909,7 @@ export function App() {
           mapStage={activeMapStage}
           mapPreviewOverride={mapPreviewOverride}
           crops={save.crops}
+          trashItems={save.trashItems}
           isCropRepMode={fieldView.isRepresentativeMode}
           cropSpeciesCount={fieldView.speciesCount}
           discoveredAnimalIds={discoveredAnimalIds}
@@ -822,6 +932,7 @@ export function App() {
           onSimulateNextDay={handleSimulateNextDay}
           onSeedTestAnimals={handleSeedTestAnimals}
           onSeedTestCrops15={handleSeedTestCrops15}
+          onSeedTestTrash3={handleSeedTestTrash3}
           onCycleMapPreview={handleCycleMapPreview}
           onResetTestRanch={handleResetTestRanch}
           onExportSave={() => exportSaveJson(save)}

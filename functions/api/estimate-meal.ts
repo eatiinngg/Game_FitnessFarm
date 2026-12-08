@@ -19,6 +19,7 @@ interface EstimateRequestBody {
   promptText?: string;
   imageBase64?: string;
   imageMimeType?: string;
+  preferAccurate?: boolean;
 }
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -31,11 +32,15 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
-async function discoverFlashModels(key: string): Promise<string[]> {
+async function discoverFlashModels(key: string, preferAccurate = false): Promise<string[]> {
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
   );
-  if (!res.ok) return ['gemini-flash-lite-latest', 'gemini-flash-latest'];
+  if (!res.ok) {
+    return preferAccurate
+      ? ['gemini-flash-latest', 'gemini-flash-lite-latest']
+      : ['gemini-flash-lite-latest', 'gemini-flash-latest'];
+  }
   const data = (await res.json()) as { models?: GeminiModelInfo[] };
   const models = (data.models ?? [])
     .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
@@ -52,11 +57,22 @@ async function discoverFlashModels(key: string): Promise<string[]> {
   const pushUnique = (id?: string) => {
     if (id && !ordered.includes(id)) ordered.push(id);
   };
-  pushUnique(models.find((id) => id === 'gemini-flash-lite-latest'));
-  for (const id of models.filter((m) => /flash-lite/i.test(m)).sort().reverse()) pushUnique(id);
-  pushUnique(models.find((id) => id === 'gemini-flash-latest'));
-  for (const id of models.filter((m) => /flash/i.test(m)).sort().reverse()) pushUnique(id);
-  return ordered.length > 0 ? ordered : ['gemini-flash-lite-latest', 'gemini-flash-latest'];
+  const pushFull = () => {
+    pushUnique(models.find((id) => id === 'gemini-flash-latest'));
+    for (const id of models.filter((m) => /flash/i.test(m) && !/flash-lite/i.test(m)).sort().reverse()) pushUnique(id);
+  };
+  const pushLite = () => {
+    pushUnique(models.find((id) => id === 'gemini-flash-lite-latest'));
+    for (const id of models.filter((m) => /flash-lite/i.test(m)).sort().reverse()) pushUnique(id);
+  };
+  if (preferAccurate) {
+    pushFull();
+    pushLite();
+  } else {
+    pushLite();
+    pushFull();
+  }
+  return ordered.length > 0 ? ordered : ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 }
 
 export async function onRequestGet(context: PagesContext): Promise<Response> {
@@ -81,9 +97,10 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   }
 
   const promptText = String(body.promptText ?? '').trim();
-  if (!promptText || promptText.length > 6000) {
+  if (!promptText || promptText.length > 12000) {
     return jsonResponse({ ok: false, error: '餐點描述為空或過長' }, 400);
   }
+  const preferAccurate = Boolean(body.preferAccurate || body.imageBase64);
 
   const parts: Array<{ text?: string; inline_data?: { mime_type: string; data: string } }> = [
     { text: promptText },
@@ -98,7 +115,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   }
 
   try {
-    const candidates = await discoverFlashModels(apiKey);
+    const candidates = await discoverFlashModels(apiKey, preferAccurate);
     let lastError = 'Gemini 模型無法回應';
 
     for (const modelId of candidates.slice(0, 3)) {
@@ -106,8 +123,8 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
       const makeReq = (withThinking: boolean) => {
         const generationConfig: Record<string, unknown> = {
           responseMimeType: 'application/json',
-          temperature: 0.2,
-          maxOutputTokens: 1024,
+          temperature: 0.15,
+          maxOutputTokens: 1536,
         };
         if (withThinking) {
           generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };

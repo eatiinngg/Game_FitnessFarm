@@ -12,11 +12,13 @@ export interface StatusHudProps {
   unlockedCount: number;
   totalCreatures: number;
   spiritCount: number;
+  trashCount?: number;
   coins: number;
   muted: boolean;
   onToggleMute: () => void;
   onOpenEncyclopedia?: () => void;
   onOpenSpiritSanctuary?: () => void;
+  onOpenTrashInfo?: () => void;
 }
 
 export function StatusHud({
@@ -33,11 +35,13 @@ export function StatusHud({
   unlockedCount,
   totalCreatures,
   spiritCount,
+  trashCount = 0,
   coins,
   muted,
   onToggleMute,
   onOpenEncyclopedia,
   onOpenSpiritSanctuary,
+  onOpenTrashInfo,
 }: StatusHudProps) {
   const expPercent = Math.min(100, Math.max(0, Math.round((exp / maxExp) * 100)));
 
@@ -151,6 +155,26 @@ export function StatusHud({
             {spiritCount}
           </span>
         </button>
+
+        {trashCount > 0 && (
+          <button
+            type="button"
+            onClick={onOpenTrashInfo}
+            title="草地零食包裝（吃蔬果或運動可清理）"
+            className={`pointer-events-auto rpg-hud-bar rounded-sm px-1.5 py-1 flex items-center gap-1 text-amber-50 cursor-pointer active:scale-95 transition-transform ${
+              trashCount >= 3 ? 'border-amber-300' : ''
+            }`}
+          >
+            <span className="text-[10px] leading-none">🧹</span>
+            <span
+              className={`font-pixel-en text-[8px] leading-none ${
+                trashCount >= 3 ? 'text-amber-300' : 'text-amber-100'
+              }`}
+            >
+              {trashCount}
+            </span>
+          </button>
+        )}
       </div>
     </header>
   );
