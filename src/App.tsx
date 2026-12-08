@@ -16,11 +16,14 @@ import {
 } from './game/farmCatalog';
 import type { MealEstimateResult, MealMemoryContext } from './game/mealEstimator';
 import {
+  getZombieCureCost,
   MAX_PASTURE_TRASH,
   pickPastureTrashPoint,
   selectDisplayedFieldCrops,
   settleNextDay,
   TRASH_PENALTY_THRESHOLD,
+  tryZombifyOneAnimal,
+  ZOMBIE_INSTANT_CHANCE,
   type LiveCropRecord,
   type PastureTrashRecord,
 } from './game/ranchEcology';
@@ -38,9 +41,11 @@ import {
   playTrashDrop,
   playWeightLog,
   playWorkout,
+  playZombieCure,
+  playZombieInfect,
   setMuted,
 } from './game/sfx';
-import { JUNK_BY_ID } from './game/taiwanFoodKnowledge';
+import { JUNK_BY_ID, resolveFoodVisual } from './game/taiwanFoodKnowledge';
 import {
   clearSaveData,
   createInitialSaveData,
@@ -136,6 +141,7 @@ function bootstrapSaveWithRollover(): {
   const daysToSimulate = Math.min(7, elapsedDays);
   let working = { ...data };
   let departedCount = 0;
+  let zombieCountNew = 0;
 
   for (let i = 0; i < daysToSimulate; i++) {
     const res = settleNextDay({
@@ -144,11 +150,14 @@ function bootstrapSaveWithRollover(): {
       noVeggieStreak: working.noVeggieStreak,
       animals: working.animals,
       crops: working.crops,
-      trashCount: working.trashItems.length,
+      trashItems: working.trashItems,
     });
     if (res.newSpirit) {
       departedCount += 1;
       working.spirits = [res.newSpirit, ...working.spirits];
+    }
+    if (res.newZombie) {
+      zombieCountNew += 1;
     }
     working = {
       ...working,
@@ -156,6 +165,7 @@ function bootstrapSaveWithRollover(): {
       noVeggieStreak: res.nextNoVeggieStreak,
       animals: res.nextAnimals,
       crops: res.nextCrops,
+      trashItems: res.nextTrashItems,
       todayCalories: 0,
       hadProteinToday: false,
       ateVeggieToday: false,
@@ -169,12 +179,14 @@ function bootstrapSaveWithRollover(): {
 
   const summary =
     departedCount > 0
-      ? `🌅 經過 ${elapsedDays} 天回來囉！期間有 ${departedCount} 隻夥伴進入生靈區，記得吃點菜補糧喔！`
-      : `🌅 早安！已進入第 ${working.currentDay} 天，所有牧場夥伴都元氣滿滿等你！`;
+      ? `🌅 經過 ${elapsedDays} 天回來囉！期間有 ${departedCount} 隻夥伴進入生靈區${zombieCountNew > 0 ? `、${zombieCountNew} 隻偷吃變殭屍` : ''}！`
+      : zombieCountNew > 0
+        ? `🌅 經過 ${elapsedDays} 天回來囉！有 ${zombieCountNew} 隻夥伴偷吃草地零食變成負片殭屍，快花 EXP 拯救牠吧！`
+        : `🌅 早安！已進入第 ${working.currentDay} 天，所有牧場夥伴都元氣滿滿等你！`;
 
   return {
     initialSave: working,
-    welcomeBanner: { text: summary, highlight: departedCount > 0 },
+    welcomeBanner: { text: summary, highlight: departedCount > 0 || zombieCountNew > 0 },
   };
 }
 
@@ -202,6 +214,10 @@ export function App() {
 
   const livingAnimalIds = useMemo(
     () => new Set(save.animals.map((a) => a.creatureId)),
+    [save.animals],
+  );
+  const zombieAnimals = useMemo(
+    () => save.animals.filter((a) => Boolean(a.isZombie)),
     [save.animals],
   );
   const discoveredAnimalIds = useMemo(
@@ -436,6 +452,33 @@ export function App() {
     const ateVeggieNow = result.cropIds.length > 0;
     const streakInfo = updateCheckInStreak(save, todayDateStr);
 
+    // Record Plan A: Automatically track any unseen food (using generic icon) into local Wishlist for future custom pixel art!
+    const missingMap = new Map(save.missingFoods.map((m) => [m.name, { ...m }]));
+    for (const it of result.items) {
+      const visual = resolveFoodVisual(it.name, it.junkId);
+      const hasSpecific = it.hasSpecificIcon ?? visual.hasSpecificIcon;
+      if (!hasSpecific) {
+        const cleanName = it.name.trim();
+        if (cleanName && cleanName !== '美味餐點' && cleanName !== 'AI 辨識餐點' && cleanName !== '拍照餐點') {
+          const prev = missingMap.get(cleanName);
+          if (prev) {
+            prev.count += 1;
+            prev.lastSeenDate = todayDateStr;
+          } else {
+            missingMap.set(cleanName, {
+              name: cleanName,
+              category: it.categoryLabel ?? visual.categoryLabel,
+              count: 1,
+              lastSeenDate: todayDateStr,
+            });
+          }
+        }
+      }
+    }
+    const nextMissingFoods = Array.from(missingMap.values())
+      .sort((a, b) => b.count - a.count || b.lastSeenDate.localeCompare(a.lastSeenDate))
+      .slice(0, 80);
+
     // Option A Trash Ecology: eating veggies cleans existing trash (1 per distinct veggie/fruit planted)
     let workingTrash = [...save.trashItems];
     const cleanedTrashCount =
@@ -446,9 +489,28 @@ export function App() {
       workingTrash = workingTrash.slice(cleanedTrashCount);
     }
 
-    // Eating junk food drops matching snack package(s) onto the pasture grass
+    // Plan 1 Zombie Ecology: 20% instant chance a healthy living animal sneaks & eats 1 newly dropped junk item!
+    let workingAnimals = [...save.animals, ...summonedAnimals];
+    let instantZombieVictim: RanchAnimalEntity | null = null;
+    let eatenByZombieName: string | null = null;
     const droppedTrashNames: string[] = [];
-    for (const j of result.junkItems) {
+
+    for (let ji = 0; ji < result.junkItems.length; ji++) {
+      const j = result.junkItems[ji];
+      // Check instant zombie steal only once per meal (at most 1 animal turns zombie)
+      if (
+        !instantZombieVictim &&
+        save.animals.some((a) => !a.isZombie) &&
+        Math.random() < ZOMBIE_INSTANT_CHANCE
+      ) {
+        const zRes = tryZombifyOneAnimal(workingAnimals, j.name, save.currentDay);
+        if (zRes.victim) {
+          workingAnimals = zRes.nextAnimals;
+          instantZombieVictim = zRes.victim;
+          eatenByZombieName = j.name;
+          continue; // Animal ate this snack bag so it doesn't stay on the grass!
+        }
+      }
       if (workingTrash.length >= MAX_PASTURE_TRASH) break;
       const pt = pickPastureTrashPoint(workingTrash);
       workingTrash.push({
@@ -486,10 +548,11 @@ export function App() {
       ateVeggieToday: save.ateVeggieToday || ateVeggieNow,
       noVeggieStreak: ateVeggieNow ? 0 : save.noVeggieStreak,
       eatenCropIdsToday: Array.from(eatenSetToday),
-      animals: [...save.animals, ...summonedAnimals],
+      animals: workingAnimals,
       crops: [...save.crops, ...newCrops],
       trashItems: workingTrash,
       mealLogs: [newLog, ...save.mealLogs].slice(0, 40),
+      missingFoods: nextMissingFoods,
     };
 
     const rewardExp = 25 + summonedAnimals.length * 10 + newCrops.length * 8 + cleanedTrashCount * 4;
@@ -507,12 +570,19 @@ export function App() {
     if (cleanedTrashCount > 0) {
       summaryParts.push(`順手清掉了草地 ${cleanedTrashCount} 個包裝 🧹`);
     }
+    if (instantZombieVictim) {
+      const cureCost = getZombieCureCost(instantZombieVictim.creatureId);
+      summaryParts.push(
+        `🧟 哎呀！【${instantZombieVictim.name}】偷吃「${eatenByZombieName}」變成負片殭屍了（花 ${cureCost} EXP 可拯救）`,
+      );
+    }
     if (droppedTrashNames.length > 0) {
-      summaryParts.push(`草地掉落了「${droppedTrashNames.join('、')}」（吃菜或運動可大掃除喔～）`);
+      summaryParts.push(`草地掉落了「${droppedTrashNames.join('、')}」`);
     }
 
-    const chosenSfx =
-      summonedAnimals.length > 0
+    const chosenSfx = instantZombieVictim
+      ? playZombieInfect
+      : summonedAnimals.length > 0
         ? playAnimalSummon
         : cleanedTrashCount > 0
           ? playCleanup
@@ -637,6 +707,43 @@ export function App() {
     );
   };
 
+  const handleCureZombie = (instanceId: string) => {
+    const target = save.animals.find((a) => a.instanceId === instanceId && a.isZombie);
+    if (!target) return;
+    const cost = getZombieCureCost(target.creatureId);
+    if (save.exp < cost) {
+      playTap();
+      showBanner(
+        `🧪 拯救【${target.name}】需要 ${cost} EXP（目前 Lv.${save.level} 有 ${save.exp} EXP，還差 ${cost - save.exp} EXP，記一餐或運動就能輕鬆集滿喔！）`,
+        false,
+      );
+      return;
+    }
+
+    playZombieCure();
+    setSave((prev) => ({
+      ...prev,
+      exp: Math.max(0, prev.exp - cost),
+      animals: prev.animals.map((a) =>
+        a.instanceId === instanceId
+          ? { ...a, isZombie: false, zombieReason: undefined, zombifiedOnDay: undefined }
+          : a,
+      ),
+    }));
+    setCelebrationTick((t) => t + 1);
+    setDrawerOpen(false);
+    showBanner(
+      `✨ 淨化成功！消費 ${cost} EXP，【${target.name}】解除負片殭屍狀態恢復原本可愛模樣啦！`,
+      true,
+    );
+  };
+
+  const handleClearMissingFoods = () => {
+    playTap();
+    setSave((prev) => ({ ...prev, missingFoods: [] }));
+    showBanner('🗑️ 已清空待補圖食物清單！', false);
+  };
+
   // === 生態與演化測試功能 ===
   const handleSimulateNextDay = () => {
     const outcome = settleNextDay({
@@ -645,7 +752,7 @@ export function App() {
       noVeggieStreak: save.noVeggieStreak,
       animals: save.animals,
       crops: save.crops,
-      trashCount: save.trashItems.length,
+      trashItems: save.trashItems,
     });
 
     setSave((prev) => ({
@@ -654,6 +761,7 @@ export function App() {
       noVeggieStreak: outcome.nextNoVeggieStreak,
       animals: outcome.nextAnimals,
       crops: outcome.nextCrops,
+      trashItems: outcome.nextTrashItems,
       spirits: outcome.newSpirit ? [outcome.newSpirit, ...prev.spirits] : prev.spirits,
       todayCalories: 0,
       hadProteinToday: false,
@@ -662,7 +770,14 @@ export function App() {
       lastSettlement: outcome.report,
     }));
 
-    if (outcome.newSpirit) {
+    if (outcome.newZombie) {
+      playZombieInfect();
+      const cost = getZombieCureCost(outcome.newZombie.creatureId);
+      showBanner(
+        `🧟 第 ${outcome.nextDay} 天結算：【${outcome.newZombie.name}】半夜偷吃「${outcome.report.zombifiedByTrashName}」變負片殭屍！（花 ${cost} EXP 可拯救）`,
+        true,
+      );
+    } else if (outcome.newSpirit) {
       playSpiritDepart();
       showBanner(
         `😇 第 ${outcome.nextDay} 天結算：【${outcome.newSpirit.name}】進入生靈區（${outcome.newSpirit.reason}）`,
@@ -685,6 +800,22 @@ export function App() {
         Boolean(outcome.report.trashExtraConsumedCropName),
       );
     }
+  };
+
+  const handleTestZombifyOne = () => {
+    const zRes = tryZombifyOneAnimal(save.animals, '測試話匣子', save.currentDay);
+    if (!zRes.victim) {
+      playTap();
+      showBanner('目前沒有健康的動物可以測試變殭屍喔（先放測試動物再按）！', false);
+      return;
+    }
+    playZombieInfect();
+    setSave((prev) => ({ ...prev, animals: zRes.nextAnimals }));
+    const cost = getZombieCureCost(zRes.victim.creatureId);
+    showBanner(
+      `🧟 測試觸發！【${zRes.victim.name}】變成負片殭屍啦！可花 ${cost} EXP 在圖鑑分頁拯救！`,
+      true,
+    );
   };
 
   const handleSeedTestTrash3 = () => {
@@ -814,6 +945,16 @@ export function App() {
 
   const handleAnimalTap = (animal: RanchAnimalEntity) => {
     playTap();
+    if (animal.isZombie) {
+      const cost = getZombieCureCost(animal.creatureId);
+      setActiveTab('encyclopedia');
+      setDrawerOpen(true);
+      showBanner(
+        `🧟 咕嚕嚕…【${animal.name}】${animal.zombieReason ?? '偷吃了零食'}變成負片殭屍！花 ${cost} EXP 即可拯救！`,
+        true,
+      );
+      return;
+    }
     const spec = CREATURE_BY_ID[animal.creatureId];
     const categoryNote = spec?.category === 'zoo' ? '✨ 特別動物' : '🐾 普通動物';
     showBanner(`${categoryNote}【${animal.name}】— ${animal.summonedBy}！`, false);
@@ -864,6 +1005,7 @@ export function App() {
           unlockedCount={discoveredAnimalIds.size}
           totalCreatures={FARM_CREATURE_CATALOG.length}
           spiritCount={save.spirits.length}
+          zombieCount={zombieAnimals.length}
           trashCount={save.trashItems.length}
           coins={save.coins}
           muted={muted}
@@ -874,6 +1016,11 @@ export function App() {
             setDrawerOpen(true);
           }}
           onOpenSpiritSanctuary={() => {
+            playTap();
+            setActiveTab('encyclopedia');
+            setDrawerOpen(true);
+          }}
+          onOpenZombies={() => {
             playTap();
             setActiveTab('encyclopedia');
             setDrawerOpen(true);
@@ -910,6 +1057,10 @@ export function App() {
           mapPreviewOverride={mapPreviewOverride}
           crops={save.crops}
           trashItems={save.trashItems}
+          zombieAnimals={zombieAnimals}
+          currentExp={save.exp}
+          currentLevel={save.level}
+          missingFoods={save.missingFoods}
           isCropRepMode={fieldView.isRepresentativeMode}
           cropSpeciesCount={fieldView.speciesCount}
           discoveredAnimalIds={discoveredAnimalIds}
@@ -929,10 +1080,13 @@ export function App() {
           onCommitWeight={handleCommitWeight}
           onCommitWorkout={handleCommitWorkout}
           onReviveSpirit={handleReviveSpirit}
+          onCureZombie={handleCureZombie}
+          onClearMissingFoods={handleClearMissingFoods}
           onSimulateNextDay={handleSimulateNextDay}
           onSeedTestAnimals={handleSeedTestAnimals}
           onSeedTestCrops15={handleSeedTestCrops15}
           onSeedTestTrash3={handleSeedTestTrash3}
+          onTestZombifyOne={handleTestZombifyOne}
           onCycleMapPreview={handleCycleMapPreview}
           onResetTestRanch={handleResetTestRanch}
           onExportSave={() => exportSaveJson(save)}

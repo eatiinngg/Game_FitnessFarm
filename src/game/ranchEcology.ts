@@ -36,6 +36,8 @@ export interface DaySettlementReport {
   randomConsumedCropName: string | null;
   trashCountAtSettlement?: number;
   trashExtraConsumedCropName?: string | null;
+  zombifiedAnimalName?: string | null;
+  zombifiedByTrashName?: string | null;
   expiredCropNames: string[];
   remainingCropsCount: number;
   departedAnimal: SpiritAnimalRecord | null;
@@ -46,6 +48,43 @@ export const MAX_FIELD_SLOTS = 12;
 export const CROP_MAX_LIFESPAN_DAYS = 3;
 export const MAX_PASTURE_TRASH = 12;
 export const TRASH_PENALTY_THRESHOLD = 3;
+
+// === 負片殭屍動物（方案 1 平衡數值） ===
+export const ZOMBIE_INSTANT_CHANCE = 0.2; // 吃垃圾食物當下 20% 機率被動物偷吃變殭屍
+export const ZOMBIE_DAILY_PER_TRASH_CHANCE = 0.15; // 跨日每留 1 包垃圾 +15% 機率
+export const ZOMBIE_DAILY_MAX_CHANCE = 0.5; // 跨日最高 50%（每天最多只會變 1 隻）
+export const ZOMBIE_CURE_EXP_ORDINARY = 40; // 拯救普通動物所需 EXP（絕不降級）
+export const ZOMBIE_CURE_EXP_SPECIAL = 80; // 拯救特別動物所需 EXP（絕不降級）
+
+export function getZombieCureCost(creatureId: string): number {
+  const spec = CREATURE_BY_ID[creatureId];
+  return spec?.category === 'zoo' ? ZOMBIE_CURE_EXP_SPECIAL : ZOMBIE_CURE_EXP_ORDINARY;
+}
+
+export function tryZombifyOneAnimal(
+  animals: RanchAnimalEntity[],
+  eatenTrashName: string,
+  dayNumber: number,
+): { nextAnimals: RanchAnimalEntity[]; victim: RanchAnimalEntity | null } {
+  const healthyIndices: number[] = [];
+  animals.forEach((a, idx) => {
+    if (!a.isZombie) healthyIndices.push(idx);
+  });
+  if (healthyIndices.length === 0) {
+    return { nextAnimals: animals, victim: null };
+  }
+  const pickIdx = healthyIndices[Math.floor(Math.random() * healthyIndices.length)];
+  const target = animals[pickIdx];
+  const updatedVictim: RanchAnimalEntity = {
+    ...target,
+    isZombie: true,
+    zombieReason: `偷吃了「${eatenTrashName}」`,
+    zombifiedOnDay: dayNumber,
+  };
+  const nextAnimals = [...animals];
+  nextAnimals[pickIdx] = updatedVictim;
+  return { nextAnimals, victim: updatedVictim };
+}
 
 export function pickPastureTrashPoint(existing: PastureTrashRecord[]): { nx: number; ny: number } {
   for (let tries = 0; tries < 20; tries++) {
@@ -117,18 +156,22 @@ export function settleNextDay(input: {
   animals: RanchAnimalEntity[];
   crops: LiveCropRecord[];
   trashCount?: number;
+  trashItems?: PastureTrashRecord[];
 }): {
   nextDay: number;
   nextNoVeggieStreak: number;
   nextAnimals: RanchAnimalEntity[];
   nextCrops: LiveCropRecord[];
+  nextTrashItems: PastureTrashRecord[];
   newSpirit: SpiritAnimalRecord | null;
+  newZombie: RanchAnimalEntity | null;
   report: DaySettlementReport;
 } {
   const nextDay = input.currentDay + 1;
   const nextNoVeggieStreak = input.ateVeggieToday ? 0 : input.noVeggieStreak + 1;
   const hadVeggieBeforeFeed = input.crops.length > 0;
-  const trashCount = Math.max(0, input.trashCount ?? 0);
+  let workingTrash = input.trashItems ? [...input.trashItems] : [];
+  const trashCount = Math.max(0, input.trashItems ? workingTrash.length : (input.trashCount ?? 0));
 
   // Step 1: Daily random crop consumption (1 random crop eaten per day if any exist)
   const workingCrops = [...input.crops];
@@ -211,12 +254,37 @@ export function settleNextDay(input: {
     }
   }
 
+  // Step 4 (Plan 1 Zombie Ecology): If trash remains overnight, up to 1 healthy animal may sneak-eat 1 bag & turn negative-zombie!
+  let finalAnimals = nextAnimals;
+  let newZombie: RanchAnimalEntity | null = null;
+  let zombifiedByTrashName: string | null = null;
+
+  if (trashCount > 0 && finalAnimals.some((a) => !a.isZombie)) {
+    const zombieChance = Math.min(ZOMBIE_DAILY_MAX_CHANCE, trashCount * ZOMBIE_DAILY_PER_TRASH_CHANCE);
+    if (Math.random() < zombieChance) {
+      let eatenName = '草地零食包裝';
+      if (workingTrash.length > 0) {
+        const trashIdx = pickRandomIndex(workingTrash.length);
+        const [eatenTrash] = workingTrash.splice(trashIdx, 1);
+        eatenName = eatenTrash.name;
+      }
+      const zRes = tryZombifyOneAnimal(finalAnimals, eatenName, nextDay);
+      if (zRes.victim) {
+        finalAnimals = zRes.nextAnimals;
+        newZombie = zRes.victim;
+        zombifiedByTrashName = eatenName;
+      }
+    }
+  }
+
   let warningText: string | null = null;
-  if (nextNoVeggieStreak === 2) {
+  if (newZombie) {
+    warningText = `🧟 半夜【${newZombie.name}】偷吃了草地上的「${zombifiedByTrashName}」變成負片殭屍！花一點 EXP 就能拯救牠！`;
+  } else if (nextNoVeggieStreak === 2) {
     warningText = '⚠️ 已連續 2 天沒吃菜囉！明天再沒吃菜，特別動物就會餓肚子進入生靈區！';
   } else if (trashCount >= TRASH_PENALTY_THRESHOLD) {
     warningText = `🧹 草地上有 ${trashCount} 個零食包裝，跨日多耗了 1 株菜！吃蔬果或運動就能大掃除喔！`;
-  } else if (nextCrops.length === 0 && nextAnimals.length > 0) {
+  } else if (nextCrops.length === 0 && finalAnimals.length > 0) {
     warningText = '⚠️ 田裡目前是空的（0 株菜），記得吃點蔬菜水果補糧喔！';
   }
 
@@ -228,6 +296,8 @@ export function settleNextDay(input: {
     randomConsumedCropName,
     trashCountAtSettlement: trashCount,
     trashExtraConsumedCropName,
+    zombifiedAnimalName: newZombie?.name ?? null,
+    zombifiedByTrashName,
     expiredCropNames,
     remainingCropsCount: nextCrops.length,
     departedAnimal: newSpirit,
@@ -237,9 +307,11 @@ export function settleNextDay(input: {
   return {
     nextDay,
     nextNoVeggieStreak,
-    nextAnimals,
+    nextAnimals: finalAnimals,
     nextCrops,
+    nextTrashItems: workingTrash,
     newSpirit,
+    newZombie,
     report,
   };
 }

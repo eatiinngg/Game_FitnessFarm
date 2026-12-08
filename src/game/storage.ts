@@ -29,6 +29,13 @@ export interface WeightLogEntry {
   weightKg: number;
 }
 
+export interface MissingFoodRecord {
+  name: string;
+  category: string;
+  count: number;
+  lastSeenDate: string; // YYYY-MM-DD
+}
+
 export interface DefitFarmSaveData {
   version: number;
   lastActiveDate: string; // YYYY-MM-DD
@@ -57,6 +64,7 @@ export interface DefitFarmSaveData {
   trashItems: PastureTrashRecord[];
   spirits: SpiritAnimalRecord[];
   mealLogs: MealLogEntry[];
+  missingFoods: MissingFoodRecord[];
   lastSettlement: DaySettlementReport | null;
 }
 
@@ -110,6 +118,7 @@ export function createInitialSaveData(today = getLocalDateString()): DefitFarmSa
     trashItems: [],
     spirits: [],
     mealLogs: [],
+    missingFoods: [],
     lastSettlement: null,
   };
 }
@@ -161,6 +170,7 @@ function sanitizeSaveData(raw: unknown): DefitFarmSaveData {
     trashItems: Array.isArray(obj.trashItems) ? obj.trashItems.slice(0, 12) : [],
     spirits: Array.isArray(obj.spirits) ? obj.spirits : [],
     mealLogs: Array.isArray(obj.mealLogs) ? obj.mealLogs.slice(0, 40) : [],
+    missingFoods: Array.isArray(obj.missingFoods) ? obj.missingFoods.slice(0, 80) : [],
     lastSettlement: obj.lastSettlement ?? null,
   };
 }

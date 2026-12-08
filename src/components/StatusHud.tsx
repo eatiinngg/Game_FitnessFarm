@@ -12,12 +12,14 @@ export interface StatusHudProps {
   unlockedCount: number;
   totalCreatures: number;
   spiritCount: number;
+  zombieCount?: number;
   trashCount?: number;
   coins: number;
   muted: boolean;
   onToggleMute: () => void;
   onOpenEncyclopedia?: () => void;
   onOpenSpiritSanctuary?: () => void;
+  onOpenZombies?: () => void;
   onOpenTrashInfo?: () => void;
 }
 
@@ -35,12 +37,14 @@ export function StatusHud({
   unlockedCount,
   totalCreatures,
   spiritCount,
+  zombieCount = 0,
   trashCount = 0,
   coins,
   muted,
   onToggleMute,
   onOpenEncyclopedia,
   onOpenSpiritSanctuary,
+  onOpenZombies,
   onOpenTrashInfo,
 }: StatusHudProps) {
   const expPercent = Math.min(100, Math.max(0, Math.round((exp / maxExp) * 100)));
@@ -155,6 +159,20 @@ export function StatusHud({
             {spiritCount}
           </span>
         </button>
+
+        {zombieCount > 0 && (
+          <button
+            type="button"
+            onClick={onOpenZombies}
+            title="有動物變成負片殭屍！點擊消費 EXP 拯救"
+            className="pointer-events-auto rpg-hud-bar rounded-sm px-1.5 py-1 flex items-center gap-1 text-lime-200 border-lime-400 cursor-pointer active:scale-95 transition-transform"
+          >
+            <span className="text-[10px] leading-none">🧟</span>
+            <span className="font-pixel-en text-[8px] leading-none text-lime-300">
+              {zombieCount}
+            </span>
+          </button>
+        )}
 
         {trashCount > 0 && (
           <button

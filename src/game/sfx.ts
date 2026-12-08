@@ -167,3 +167,21 @@ export function playCleanup(): void {
     { freq: 1174.66, startOffset: 0.12, duration: 0.14, type: 'triangle', gain: 0.1 },
   ]);
 }
+
+export function playZombieInfect(): void {
+  playSequence([
+    { freq: 311.13, startOffset: 0, duration: 0.1, type: 'sawtooth', gain: 0.06 },
+    { freq: 277.18, startOffset: 0.1, duration: 0.11, type: 'sawtooth', gain: 0.06 },
+    { freq: 233.08, startOffset: 0.21, duration: 0.22, type: 'triangle', gain: 0.09 },
+  ]);
+}
+
+export function playZombieCure(): void {
+  playSequence([
+    { freq: 440, startOffset: 0, duration: 0.07, type: 'triangle', gain: 0.11 },
+    { freq: 554.37, startOffset: 0.07, duration: 0.07, type: 'triangle', gain: 0.11 },
+    { freq: 659.25, startOffset: 0.14, duration: 0.07, type: 'square', gain: 0.07 },
+    { freq: 880, startOffset: 0.21, duration: 0.1, type: 'square', gain: 0.08 },
+    { freq: 1108.73, startOffset: 0.31, duration: 0.22, type: 'triangle', gain: 0.11 },
+  ]);
+}

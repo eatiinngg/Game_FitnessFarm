@@ -3,8 +3,9 @@ import {
   detectJunkForItem,
   findRelevantFoodReferences,
   FOOD_REFERENCE_DB,
+  GENERIC_FOOD_ICONS,
   JUNK_FOOD_CATALOG,
-  resolveFoodItemIcon,
+  resolveFoodVisual,
   TAIWAN_NUTRITION_BASIC_KNOWLEDGE,
 } from './taiwanFoodKnowledge';
 
@@ -18,6 +19,8 @@ export interface EstimatedMealItem {
   fatG?: number;
   note?: string;
   icon?: string;
+  hasSpecificIcon?: boolean;
+  categoryLabel?: string;
   junkId?: string;
 }
 
@@ -230,9 +233,16 @@ function extractJunkItemsFromEstimated(items: EstimatedMealItem[]): DetectedJunk
   const out: DetectedJunkItem[] = [];
   for (const it of items) {
     const junk = detectJunkForItem(it.name, it.junkId);
-    if (junk && !seen.has(junk.id)) {
-      seen.add(junk.id);
-      out.push({ junkId: junk.id, name: junk.name, sprite: junk.sprite });
+    if (!junk) continue;
+    // Allow multiple distinct generic junk items by item name, dedupe identical branded items
+    const dedupeKey = junk.isGeneric ? `${junk.id}:${it.name}` : junk.id;
+    if (!seen.has(dedupeKey)) {
+      seen.add(dedupeKey);
+      out.push({
+        junkId: junk.id,
+        name: junk.isGeneric ? it.name : junk.name,
+        sprite: junk.sprite,
+      });
     }
   }
   return out;
@@ -283,8 +293,11 @@ export function estimateMealOffline(text: string): MealEstimateResult {
         : computeAtwaterKcal(p, c, f);
 
       const detectedJunk = detectJunkForItem(seg, bestEntry.junkId);
+      const visual = resolveFoodVisual(seg, detectedJunk?.id);
+      // Preserve user's original food name instead of forcing dictionary entry's name!
+      const cleanSegName = seg.replace(/^([0-9半兩二三四五]+\s*(顆|份|片|條|杯|支|碗|個|包|盒|罐|瓶))/, '').trim() || seg;
       items.push({
-        name: bestEntry.name,
+        name: cleanSegName,
         portion: prefix ? `${prefix.trim()} (${bestEntry.portion})` : bestEntry.portion,
         grams,
         proteinG: p,
@@ -296,15 +309,19 @@ export function estimateMealOffline(text: string): MealEstimateResult {
           : isStirFried
             ? '依衛福部代換表（含炒菜油約1茶匙）'
             : '依衛福部食物代換表',
-        icon: bestEntry.icon,
+        icon: visual.icon,
+        hasSpecificIcon: visual.hasSpecificIcon,
+        categoryLabel: visual.categoryLabel,
         junkId: detectedJunk?.id,
       });
       if (bestEntry.proteinTag) proteinSet.add(bestEntry.proteinTag);
       if (bestEntry.cropId) cropSet.add(bestEntry.cropId);
     } else if (seg.length > 0) {
       const detectedJunk = detectJunkForItem(seg);
+      const visual = resolveFoodVisual(seg, detectedJunk?.id);
+      const cleanSegName = seg.replace(/^([0-9半兩二三四五]+\s*(顆|份|片|條|杯|支|碗|個|包|盒|罐|瓶))/, '').trim() || seg;
       items.push({
-        name: seg,
+        name: cleanSegName,
         portion: '1 份（估算）',
         grams: 150,
         proteinG: 10,
@@ -312,7 +329,9 @@ export function estimateMealOffline(text: string): MealEstimateResult {
         fatG: 9,
         calories: 241,
         note: '離線一般餐點估算',
-        icon: resolveFoodItemIcon(seg, detectedJunk?.id),
+        icon: visual.icon,
+        hasSpecificIcon: visual.hasSpecificIcon,
+        categoryLabel: visual.categoryLabel,
         junkId: detectedJunk?.id,
       });
     }
@@ -327,7 +346,9 @@ export function estimateMealOffline(text: string): MealEstimateResult {
       carbsG: 38,
       fatG: 10,
       calories: 290,
-      icon: '/assets/supermarket/04_deli_soup/oil-rice.png',
+      icon: GENERIC_FOOD_ICONS.meal,
+      hasSpecificIcon: false,
+      categoryLabel: '主食',
     });
   }
 
@@ -722,6 +743,7 @@ function parseGeminiMealJson(
               : undefined;
           const detectedJunk = detectJunkForItem(name, rawJunkId);
           const resolvedJunkId = detectedJunk?.id;
+          const visual = resolveFoodVisual(name, resolvedJunkId);
 
           return {
             name,
@@ -732,17 +754,25 @@ function parseGeminiMealJson(
             fatG: fatG !== undefined ? Math.round(fatG) : undefined,
             calories: Math.max(0, finalKcal),
             note: typeof it.note === 'string' && it.note.trim() ? it.note.trim().slice(0, 36) : undefined,
-            icon: resolveFoodItemIcon(name, resolvedJunkId),
+            icon: visual.icon,
+            hasSpecificIcon: visual.hasSpecificIcon,
+            categoryLabel: visual.categoryLabel,
             junkId: resolvedJunkId,
           };
         })
       : [
-          {
-            name: fallbackLabel || 'AI 辨識餐點',
-            portion: '1 份',
-            calories: Math.max(0, Math.round(Number(parsed.totalCalories) || 250)),
-            icon: resolveFoodItemIcon(fallbackLabel || '餐點'),
-          },
+          (() => {
+            const label = fallbackLabel || 'AI 辨識餐點';
+            const v = resolveFoodVisual(label);
+            return {
+              name: label,
+              portion: '1 份',
+              calories: Math.max(0, Math.round(Number(parsed.totalCalories) || 250)),
+              icon: v.icon,
+              hasSpecificIcon: v.hasSpecificIcon,
+              categoryLabel: v.categoryLabel,
+            };
+          })(),
         ];
 
   // Always sum items programmatically so totalCalories is 100% consistent with line items
@@ -870,7 +900,7 @@ ${referenceSection}${memorySection}
 {
   "items": [
     {
-      "name": "食物名稱(繁體中文，盡量精準具體)",
+      "name": "食物名稱(繁體中文，務必忠實保留使用者輸入或照片中的真實食物名稱，絕不可為了湊參考表而改名)",
       "portion": "估算份量(例：1碗/半份/1包)",
       "grams": 估算克數或毫升整數,
       "proteinG": 蛋白質克數整數,
@@ -878,7 +908,7 @@ ${referenceSection}${memorySection}
       "fatG": 脂肪克數整數,
       "calories": 該品項熱量整數(需符合 4*proteinG + 4*carbsG + 9*fatG),
       "note": "精簡估算依據(15字內，例如：含炒菜油1茶匙 / 依包裝標示 / 裹粉炸吸油)",
-      "junkId": "若為零食、餅乾、洋芋片、含糖汽水／奶茶／手搖飲、甜點或炸物，請從以下挑最接近 ID，否則填 null：${junkList}"
+      "junkId": "僅當該食物明確是清單中的對應品牌商品時才填該品牌 ID；若為其他未列出的餅乾零食填 generic-snack、其他含糖飲料/手搖飲填 generic-drink、其他炸物/蛋糕/甜點填 generic-fried-dessert；健康正餐或無糖茶填 null：${junkList}"
     }
   ],
   "totalCalories": 所有items熱量加總整數,

@@ -10,6 +10,10 @@ export interface RanchAnimalEntity {
   sprite: string;
   zone: 'pasture' | 'pond';
   summonedBy: string;
+  /** 偷吃垃圾食物後變成負片殭屍 */
+  isZombie?: boolean;
+  zombieReason?: string;
+  zombifiedOnDay?: number;
 }
 
 export interface PlantedCropEntity {
@@ -89,6 +93,39 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+/**
+ * 一次性生成「負片反色＋微殭屍紫綠調」離屏快取畫布（風格 B）
+ * 100% 相容 iPhone Safari（不依賴不穩定的 CanvasRenderingContext2D.filter），且每種動物只算一次零效能負擔！
+ */
+function createZombieNegativeCanvas(img: HTMLImageElement): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth || img.width || 64;
+  c.height = img.naturalHeight || img.height || 64;
+  const cctx = c.getContext('2d');
+  if (!cctx) return c;
+  cctx.imageSmoothingEnabled = false;
+  cctx.drawImage(img, 0, 0, c.width, c.height);
+  try {
+    const imgData = cctx.getImageData(0, 0, c.width, c.height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      // Classic negative inversion
+      const ir = 255 - d[i];
+      const ig = 255 - d[i + 1];
+      const ib = 255 - d[i + 2];
+      // Subtle eerie zombie toxic-green / violet shift (Style B)
+      d[i] = Math.min(255, Math.max(0, Math.round(ir * 0.82)));
+      d[i + 1] = Math.min(255, Math.max(0, Math.round(ig * 1.12 + 12)));
+      d[i + 2] = Math.min(255, Math.max(0, Math.round(ib * 0.96 + 10)));
+    }
+    cctx.putImageData(imgData, 0, 0);
+  } catch {
+    // Fallback if canvas ever tainted (same-origin assets won't trigger this)
+  }
+  return c;
+}
+
 function randomInRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
@@ -164,6 +201,7 @@ export function FarmCanvas({
   const ripplesRef = useRef<TapRipple[]>([]);
   const particlesRef = useRef<FloatingParticle[]>([]);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const zombieCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const simsRef = useRef<Map<string, LiveAnimalSim>>(new Map());
   const animalsRef = useRef<RanchAnimalEntity[]>(animals);
   const cropsRef = useRef<PlantedCropEntity[]>(crops);
@@ -463,7 +501,8 @@ export function FarmCanvas({
           const dx = sim.targetNx - sim.nx;
           const dy = sim.targetNy - sim.ny;
           const dist = Math.hypot(dx, dy);
-          const speed = sim.zone === 'pond' ? 0.035 : 0.055;
+          const baseSpeed = sim.zone === 'pond' ? 0.035 : 0.055;
+          const speed = entity.isZombie ? baseSpeed * 0.52 : baseSpeed;
           if (dist < 0.012 || sim.timer <= 0) {
             sim.state = 'rest';
             sim.timer = randomInRange(1.6, 3.8);
@@ -472,7 +511,7 @@ export function FarmCanvas({
             sim.nx += (dx / dist) * step;
             sim.ny += (dy / dist) * step;
             sim.facingLeft = dx < 0;
-            sim.stepPhase += dt * 11;
+            sim.stepPhase += dt * (entity.isZombie ? 6 : 11);
           }
         } else if (sim.timer <= 0) {
           const target = pickRandomPoint(sim.zone);
@@ -485,6 +524,16 @@ export function FarmCanvas({
         const spriteImg = imageCacheRef.current.get(entity.sprite);
         if (!spriteImg) continue;
 
+        let renderSource: HTMLImageElement | HTMLCanvasElement = spriteImg;
+        if (entity.isZombie) {
+          let zCanvas = zombieCacheRef.current.get(entity.sprite);
+          if (!zCanvas) {
+            zCanvas = createZombieNegativeCanvas(spriteImg);
+            zombieCacheRef.current.set(entity.sprite, zCanvas);
+          }
+          renderSource = zCanvas;
+        }
+
         const px = Math.floor(offsetX + drawW * sim.nx);
         const py = Math.floor(offsetY + drawH * sim.ny);
 
@@ -492,7 +541,7 @@ export function FarmCanvas({
         if (sim.happyTimer > 0) {
           hopY = Math.round(Math.abs(Math.sin(sim.happyTimer * Math.PI * 3.5)) * 7);
         } else if (sim.state === 'walk') {
-          hopY = Math.round(Math.abs(Math.sin(sim.stepPhase)) * 2.5);
+          hopY = Math.round(Math.abs(Math.sin(sim.stepPhase)) * (entity.isZombie ? 1.5 : 2.5));
         } else {
           hopY = Math.sin(elapsed * 2.8 + sim.stepPhase) > 0.55 ? 1 : 0;
         }
@@ -501,23 +550,37 @@ export function FarmCanvas({
 
         // Shadow or pond water ring
         if (sim.zone === 'pond') {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+          ctx.fillStyle = entity.isZombie ? 'rgba(163, 230, 53, 0.45)' : 'rgba(255, 255, 255, 0.45)';
           ctx.fillRect(px - 8, py + 1, 16, 2);
         } else {
           const shadowW = Math.max(10, 16 - Math.floor(hopY * 0.7));
-          ctx.fillStyle = 'rgba(42, 58, 28, 0.32)';
+          ctx.fillStyle = entity.isZombie ? 'rgba(88, 28, 135, 0.36)' : 'rgba(42, 58, 28, 0.32)';
           ctx.fillRect(Math.floor(px - shadowW / 2), py, shadowW, 4);
         }
 
         ctx.save();
         const drawY = Math.floor(py - spriteSize + 3 - hopY);
-        if (sim.facingLeft) {
+        if (entity.isZombie) {
+          // Goofy zombie wobble tilt around sprite center
+          const cxMid = px;
+          const cyMid = drawY + spriteSize / 2;
+          ctx.translate(cxMid, cyMid);
+          ctx.rotate(Math.sin(elapsed * 4.8 + sim.stepPhase) * 0.13);
+          if (sim.facingLeft) ctx.scale(-1, 1);
+          ctx.drawImage(
+            renderSource,
+            Math.floor(-spriteSize / 2),
+            Math.floor(-spriteSize / 2),
+            spriteSize,
+            spriteSize,
+          );
+        } else if (sim.facingLeft) {
           ctx.translate(px, 0);
           ctx.scale(-1, 1);
-          ctx.drawImage(spriteImg, Math.floor(-spriteSize / 2), drawY, spriteSize, spriteSize);
+          ctx.drawImage(renderSource, Math.floor(-spriteSize / 2), drawY, spriteSize, spriteSize);
         } else {
           ctx.drawImage(
-            spriteImg,
+            renderSource,
             Math.floor(px - spriteSize / 2),
             drawY,
             spriteSize,
@@ -525,6 +588,20 @@ export function FarmCanvas({
           );
         }
         ctx.restore();
+
+        // Style B overhead eerie pixel bubbles for zombie animals
+        if (entity.isZombie) {
+          const b1 = (elapsed * 1.4 + sim.stepPhase) % 1;
+          const b2 = (elapsed * 1.4 + sim.stepPhase + 0.5) % 1;
+          const bx1 = Math.floor(px - 4 + Math.sin(elapsed * 3.5 + sim.stepPhase) * 2);
+          const by1 = Math.floor(drawY - 1 - b1 * 9);
+          const bx2 = Math.floor(px + 4 + Math.cos(elapsed * 3.2 + sim.stepPhase) * 2);
+          const by2 = Math.floor(drawY + 1 - b2 * 8);
+          ctx.fillStyle = `rgba(163, 230, 53, ${(1 - b1).toFixed(2)})`;
+          ctx.fillRect(bx1, by1, 2, 2);
+          ctx.fillStyle = `rgba(192, 132, 252, ${(1 - b2).toFixed(2)})`;
+          ctx.fillRect(bx2, by2, 2, 2);
+        }
       }
 
       // 5. Soft cloud shadow & sunlit breeze specks

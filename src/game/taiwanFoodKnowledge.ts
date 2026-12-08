@@ -17,6 +17,8 @@ export interface FoodReferenceEntry {
   junkId?: string;
   /** 是否為官方包裝營養標示（非一般估算） */
   isOfficialLabel?: boolean;
+  /** 是否擁有專屬像素圖（預設 true；false 表示僅作熱量基準參考，圖示走通用類別並記入待補圖清單） */
+  hasSpecificIcon?: boolean;
 }
 
 export interface JunkSpec {
@@ -30,6 +32,25 @@ export interface JunkSpec {
   proteinG: number;
   carbsG: number;
   fatG: number;
+  isGeneric?: boolean;
+}
+
+export const GENERIC_FOOD_ICONS = {
+  meal: '/assets/generic/generic-meal.png',
+  noodle: '/assets/generic/generic-noodle.png',
+  soup: '/assets/generic/generic-soup.png',
+  meat: '/assets/generic/generic-meat.png',
+  veggie: '/assets/generic/generic-veggie.png',
+  fruit: '/assets/generic/generic-fruit.png',
+  drink: '/assets/generic/generic-drink.png',
+  snack: '/assets/generic/generic-snack.png',
+  friedDessert: '/assets/generic/generic-fried-dessert.png',
+} as const;
+
+export interface ResolvedFoodVisual {
+  icon: string;
+  hasSpecificIcon: boolean;
+  categoryLabel: string;
 }
 
 /**
@@ -124,7 +145,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'science-noodle',
     name: '統一科學麵',
     sprite: '/assets/junk/science-noodle.png',
-    keywords: ['科學麵', '王子麵', '點心麵', '脆麵', '張君雅'],
+    keywords: ['科學麵'],
     portion: '1 包 (40g)',
     grams: 40,
     calories: 198,
@@ -136,7 +157,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'lays-classic',
     name: '樂事洋芋片（原味）',
     sprite: '/assets/junk/lays-classic.png',
-    keywords: ['樂事原味', '樂事洋芋片', '樂事', '洋芋片', '薯片'],
+    keywords: ['樂事原味', '樂事洋芋片', '樂事', 'lays'],
     portion: '1 包 (64g)',
     grams: 64,
     calories: 358,
@@ -148,7 +169,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'lays-seaweed',
     name: '樂事洋芋片（九州岩燒海苔）',
     sprite: '/assets/junk/lays-seaweed.png',
-    keywords: ['九州岩燒海苔', '樂事海苔', '海苔洋芋片'],
+    keywords: ['九州岩燒海苔', '樂事海苔'],
     portion: '1 包 (64g)',
     grams: 64,
     calories: 352,
@@ -160,7 +181,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'cadina-fries',
     name: '卡迪那德州薯條',
     sprite: '/assets/junk/cadina-fries.png',
-    keywords: ['卡迪那', '德州薯條', '薯條餅乾', '炸薯條', '薯條'],
+    keywords: ['卡迪那', '德州薯條'],
     portion: '1 包 (60g)',
     grams: 60,
     calories: 324,
@@ -172,7 +193,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'want-want-senbei',
     name: '旺旺仙貝',
     sprite: '/assets/junk/want-want-senbei.png',
-    keywords: ['旺旺仙貝', '仙貝', '雪餅', '旺旺'],
+    keywords: ['旺旺仙貝', '旺旺'],
     portion: '2 小包 (22g)',
     grams: 22,
     calories: 108,
@@ -208,7 +229,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'doritos-cheese',
     name: '多力多滋（超濃起司）',
     sprite: '/assets/junk/doritos-cheese.png',
-    keywords: ['多力多滋', 'doritos', '玉米片'],
+    keywords: ['多力多滋', 'doritos'],
     portion: '1 包 (64g)',
     grams: 64,
     calories: 328,
@@ -220,7 +241,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: '77-nougat-pie',
     name: '77 新貴派',
     sprite: '/assets/junk/77-nougat-pie.png',
-    keywords: ['新貴派', '77乳加', '威化餅'],
+    keywords: ['新貴派', '77新貴派'],
     portion: '2 片 (32g)',
     grams: 32,
     calories: 176,
@@ -232,7 +253,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'oreo-original',
     name: 'OREO 奧利奧夾心餅乾',
     sprite: '/assets/junk/oreo-original.png',
-    keywords: ['oreo', '奧利奧', '夾心餅乾'],
+    keywords: ['oreo', '奧利奧'],
     portion: '3 片 (29g)',
     grams: 29,
     calories: 140,
@@ -268,7 +289,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'bodo-oyster',
     name: '波的多蚵仔煎洋芋片',
     sprite: '/assets/junk/bodo-oyster.png',
-    keywords: ['波的多', '蚵仔煎洋芋片', '華元洋芋片'],
+    keywords: ['波的多', '蚵仔煎洋芋片'],
     portion: '1 包 (55g)',
     grams: 55,
     calories: 306,
@@ -292,7 +313,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'peacock-rolls',
     name: '孔雀捲心餅',
     sprite: '/assets/junk/peacock-rolls.png',
-    keywords: ['孔雀捲心餅', '捲心餅', '脆笛酥'],
+    keywords: ['孔雀捲心餅', '捲心餅'],
     portion: '1 盒 (63g)',
     grams: 63,
     calories: 328,
@@ -304,7 +325,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'pocky-choco',
     name: 'Pocky 巧克力棒',
     sprite: '/assets/junk/pocky-choco.png',
-    keywords: ['pocky', '百奇', '巧克力棒', '餅乾棒'],
+    keywords: ['pocky', '百奇'],
     portion: '1 盒 (47g)',
     grams: 47,
     calories: 235,
@@ -316,7 +337,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'uni-pudding',
     name: '統一布丁',
     sprite: '/assets/junk/uni-pudding.png',
-    keywords: ['統一布丁', '大布丁', '焦糖布丁', '雞蛋布丁'],
+    keywords: ['統一布丁', '大布丁'],
     portion: '1 顆 (100g)',
     grams: 100,
     calories: 110,
@@ -330,7 +351,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'coca-cola',
     name: '可口可樂',
     sprite: '/assets/junk/coca-cola.png',
-    keywords: ['可口可樂', '可樂', 'coca', '百事可樂', '汽水'],
+    keywords: ['可口可樂', '可樂', 'coca'],
     portion: '1 罐 (330ml)',
     grams: 330,
     calories: 139,
@@ -342,7 +363,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'sprite-can',
     name: '雪碧 Sprite',
     sprite: '/assets/junk/sprite-can.png',
-    keywords: ['雪碧', 'sprite', '七喜'],
+    keywords: ['雪碧', 'sprite'],
     portion: '1 罐 (330ml)',
     grams: 330,
     calories: 145,
@@ -390,7 +411,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'maixiang-black-tea',
     name: '麥香紅茶',
     sprite: '/assets/junk/maixiang-black-tea.png',
-    keywords: ['麥香紅茶', '鋁箔包紅茶', '古早味紅茶'],
+    keywords: ['麥香紅茶'],
     portion: '1 瓶 (300ml)',
     grams: 300,
     calories: 104,
@@ -402,7 +423,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'maixiang-milk-tea',
     name: '麥香奶茶',
     sprite: '/assets/junk/maixiang-milk-tea.png',
-    keywords: ['麥香奶茶', '鋁箔包奶茶'],
+    keywords: ['麥香奶茶'],
     portion: '1 瓶 (300ml)',
     grams: 300,
     calories: 138,
@@ -426,7 +447,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'lipton-milk-tea',
     name: '立頓原味奶茶',
     sprite: '/assets/junk/lipton-milk-tea.png',
-    keywords: ['立頓奶茶', '立頓原味奶茶', '阿薩姆奶茶', '英式奶茶'],
+    keywords: ['立頓奶茶', '立頓原味奶茶'],
     portion: '1 瓶 (300ml)',
     grams: 300,
     calories: 146,
@@ -438,7 +459,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'pure-tea-green',
     name: '純喫茶綠茶',
     sprite: '/assets/junk/pure-tea-green.png',
-    keywords: ['純喫茶', '純喫茶綠茶', '純喫茶紅茶'],
+    keywords: ['純喫茶'],
     portion: '1 盒 (481ml)',
     grams: 481,
     calories: 135,
@@ -450,7 +471,7 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'bubble-milk-tea',
     name: '珍珠奶茶（手搖杯）',
     sprite: '/assets/junk/bubble-milk-tea.png',
-    keywords: ['珍珠奶茶', '珍奶', '波霸奶茶', '黑糖珍奶', '手搖奶茶', '鮮奶茶', '奶茶'],
+    keywords: ['珍珠奶茶', '珍奶', '波霸奶茶', '黑糖珍奶'],
     portion: '1 大杯 (700ml 半糖)',
     grams: 700,
     calories: 560,
@@ -462,13 +483,54 @@ export const JUNK_FOOD_CATALOG: JunkSpec[] = [
     id: 'yakult-green-tea',
     name: '多多綠茶（手搖杯）',
     sprite: '/assets/junk/yakult-green-tea.png',
-    keywords: ['多多綠', '養樂多綠茶', '綠茶養樂多', '手搖飲', '水果茶', '百香雙響炮', '冬瓜檸檬'],
+    keywords: ['多多綠', '養樂多綠茶', '綠茶養樂多'],
     portion: '1 大杯 (700ml 微糖)',
     grams: 700,
     calories: 290,
     proteinG: 2,
     carbsG: 70,
     fatG: 0,
+  },
+
+  // === 3 款無品牌通用垃圾類別（沒專屬圖的零食／含糖飲／炸物甜點用，不張冠李戴！） ===
+  {
+    id: 'generic-snack',
+    name: '零食點心',
+    sprite: GENERIC_FOOD_ICONS.snack,
+    keywords: [],
+    portion: '1 包 (50g)',
+    grams: 50,
+    calories: 260,
+    proteinG: 3,
+    carbsG: 30,
+    fatG: 14,
+    isGeneric: true,
+  },
+  {
+    id: 'generic-drink',
+    name: '含糖飲品',
+    sprite: GENERIC_FOOD_ICONS.drink,
+    keywords: [],
+    portion: '1 杯 (500ml)',
+    grams: 500,
+    calories: 240,
+    proteinG: 2,
+    carbsG: 50,
+    fatG: 4,
+    isGeneric: true,
+  },
+  {
+    id: 'generic-fried-dessert',
+    name: '炸物／甜點',
+    sprite: GENERIC_FOOD_ICONS.friedDessert,
+    keywords: [],
+    portion: '1 份 (150g)',
+    grams: 150,
+    calories: 420,
+    proteinG: 14,
+    carbsG: 36,
+    fatG: 24,
+    isGeneric: true,
   },
 ];
 
@@ -484,8 +546,8 @@ export const JUNK_BY_ID: Record<string, JunkSpec> = Object.fromEntries(
  * 3. 離線保底估算詞庫
  */
 export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
-  // === 1. 先納入所有 34 款垃圾食物（高優先精準命中品牌名稱） ===
-  ...JUNK_FOOD_CATALOG.map<FoodReferenceEntry>((j) => ({
+  // === 1. 先納入所有 34 款專屬品牌垃圾食物（不含 3 個 generic） ===
+  ...JUNK_FOOD_CATALOG.filter((j) => !j.isGeneric).map<FoodReferenceEntry>((j) => ({
     id: `junk-${j.id}`,
     name: j.name,
     keywords: j.keywords,
@@ -498,13 +560,14 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     fatG: j.fatG,
     junkId: j.id,
     isOfficialLabel: true,
+    hasSpecificIcon: true,
   })),
 
   // === 2. 非垃圾食物之 4 款經典瓶裝飲品（使用我們新繪製的像素圖，但不觸發草地垃圾） ===
   {
     id: 'drink-chaliwon',
     name: '茶裏王（日式無糖綠茶）',
-    keywords: ['茶裏王', '日式無糖綠茶', '無糖綠茶', '無糖綠', '無糖烏龍', '無糖茶'],
+    keywords: ['茶裏王', '日式無糖綠茶'],
     icon: '/assets/junk/chaliwon-green-tea.png',
     portion: '1 瓶 (600ml)',
     grams: 600,
@@ -517,7 +580,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'drink-supau',
     name: '舒跑運動飲料',
-    keywords: ['舒跑', '運動飲料'],
+    keywords: ['舒跑'],
     icon: '/assets/junk/supau-sport.png',
     portion: '1 瓶 (590ml)',
     grams: 590,
@@ -530,7 +593,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'drink-pocari',
     name: '寶礦力水得',
-    keywords: ['寶礦力', '寶礦力水得', 'fin'],
+    keywords: ['寶礦力', '寶礦力水得'],
     icon: '/assets/junk/pocari-sweat.png',
     portion: '1 瓶 (580ml)',
     grams: 580,
@@ -637,7 +700,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'sm-chopped-chicken',
     name: '白斬雞／切塊雞肉',
-    keywords: ['白斬雞', '全雞', '半雞', '切塊雞', '雞肉飯', '雞絲', '雞肉'],
+    keywords: ['白斬雞', '切塊雞', '半雞', '全雞'],
     icon: '/assets/supermarket/01_meat/chopped-chicken.png',
     portion: '1 份 (120g)',
     grams: 120,
@@ -702,7 +765,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'food-pork-chop',
     name: '豬里肌排',
-    keywords: ['豬里肌', '里肌肉', '瘦豬肉', '蒜泥白肉', '豬排', '豬肉'],
+    keywords: ['豬里肌', '里肌肉', '里肌豬排'],
     icon: '/assets/foods/pork-chop.png',
     portion: '1 片 (120g)',
     grams: 120,
@@ -741,7 +804,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'food-beef-steak',
     name: '板腱牛排',
-    keywords: ['板腱牛', '嫩肩牛', '菲力牛排', '牛排', '牛肉'],
+    keywords: ['板腱牛', '嫩肩牛', '菲力牛排', '牛排'],
     icon: '/assets/foods/beef-steak.png',
     portion: '1 塊 (150g)',
     grams: 150,
@@ -834,7 +897,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'sm-tilapia',
     name: '台灣鯛魚片',
-    keywords: ['鯛魚', '吳郭魚', '鱸魚', '多利魚', '魚片', '魚肉', '生魚片'],
+    keywords: ['鯛魚', '吳郭魚'],
     icon: '/assets/supermarket/02_seafood/tilapia-fillet.png',
     portion: '1 片 (120g)',
     grams: 120,
@@ -1224,15 +1287,15 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   },
   {
     id: 'sm-yangchun',
-    name: '陽春麵／湯麵',
-    keywords: ['陽春麵', '意麵', '拉麵', '乾麵', '湯麵', '牛肉麵', '麵條', '麵'],
+    name: '陽春麵條',
+    keywords: ['陽春麵', '白麵條'],
     icon: '/assets/supermarket/03_egg_tofu_noodle/yangchun-noodles.png',
     portion: '1 碗 (220g)',
     grams: 220,
-    calories: 420,
-    proteinG: 13,
+    calories: 400,
+    proteinG: 12,
     carbsG: 65,
-    fatG: 12,
+    fatG: 10,
   },
   {
     id: 'sm-rice-cakes',
@@ -1481,15 +1544,15 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   },
   {
     id: 'sm-oil-rice',
-    name: '油飯／米糕／白飯',
-    keywords: ['油飯', '米糕', '筒仔米糕', '滷肉飯', '炒飯', '肉粽', '飯糰', '御飯糰', '便當', '白飯', '糙米飯', '五穀飯', '米飯'],
+    name: '油飯／米糕',
+    keywords: ['油飯', '米糕', '筒仔米糕'],
     icon: '/assets/supermarket/04_deli_soup/oil-rice.png',
     portion: '1 碗 (200g)',
     grams: 200,
-    calories: 280,
-    proteinG: 5,
-    carbsG: 62,
-    fatG: 1,
+    calories: 380,
+    proteinG: 10,
+    carbsG: 56,
+    fatG: 13,
   },
   {
     id: 'sm-chawanmushi',
@@ -1533,7 +1596,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'sm-dinner-roll',
     name: '小餐包',
-    keywords: ['小餐包', '餐包', '奶油餐包', '麵包'],
+    keywords: ['小餐包', '餐包', '奶油餐包'],
     icon: '/assets/supermarket/05_bakery_dessert/dinner-roll.png',
     portion: '2 顆 (70g)',
     grams: 70,
@@ -1601,12 +1664,12 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     proteinG: 4,
     carbsG: 26,
     fatG: 16,
-    junkId: 'uni-pudding',
+    junkId: 'generic-fried-dessert',
   },
   {
     id: 'sm-mille-crepe',
     name: '千層蛋糕',
-    keywords: ['千層蛋糕', '千層', '草莓蛋糕', '蛋糕'],
+    keywords: ['千層蛋糕', '千層'],
     icon: '/assets/supermarket/05_bakery_dessert/mille-crepe.png',
     portion: '1 片 (100g)',
     grams: 100,
@@ -1614,12 +1677,12 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     proteinG: 5,
     carbsG: 32,
     fatG: 21,
-    junkId: 'uni-pudding',
+    junkId: 'generic-fried-dessert',
   },
   {
     id: 'sm-basque',
     name: '巴斯克乳酪蛋糕',
-    keywords: ['巴斯克', '乳酪蛋糕', '起司蛋糕', '提拉米蘇'],
+    keywords: ['巴斯克', '乳酪蛋糕', '起司蛋糕'],
     icon: '/assets/supermarket/05_bakery_dessert/basque-cheesecake.png',
     portion: '1 片 (100g)',
     grams: 100,
@@ -1627,12 +1690,12 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     proteinG: 6,
     carbsG: 24,
     fatG: 25,
-    junkId: 'uni-pudding',
+    junkId: 'generic-fried-dessert',
   },
   {
     id: 'sm-cream-puff',
     name: '日式鮮奶油泡芙',
-    keywords: ['日式泡芙', '鮮奶油泡芙', '泡芙'],
+    keywords: ['日式泡芙', '鮮奶油泡芙'],
     icon: '/assets/supermarket/05_bakery_dessert/cream-puff.png',
     portion: '1 顆 (75g)',
     grams: 75,
@@ -1640,7 +1703,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     proteinG: 4,
     carbsG: 21,
     fatG: 15,
-    junkId: 'imei-puff',
+    junkId: 'generic-fried-dessert',
   },
   {
     id: 'sm-panna-cotta',
@@ -1658,7 +1721,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
   {
     id: 'sm-pudding',
     name: '手作布丁',
-    keywords: ['手工布丁', '烤布丁', '布丁'],
+    keywords: ['手工布丁', '烤布丁', '焦糖布丁'],
     icon: '/assets/supermarket/05_bakery_dessert/pudding.png',
     portion: '1 顆 (110g)',
     grams: 110,
@@ -1666,7 +1729,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     proteinG: 3,
     carbsG: 22,
     fatG: 5,
-    junkId: 'uni-pudding',
+    junkId: 'generic-fried-dessert',
   },
   {
     id: 'sm-daifuku',
@@ -1939,12 +2002,25 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     cropId: 'blueberry',
   },
 
-  // === 10. 台灣外食常見複合餐點（供 AI 準確基準校準） ===
+  // === 10. 台灣外食常見複合餐點（提供 AI 準確基準校準，圖示走無品牌通用圖＋記入待補圖清單） ===
+  {
+    id: 'tw-white-rice',
+    name: '白飯',
+    keywords: ['白飯', '米飯', '糙米飯', '五穀飯'],
+    icon: GENERIC_FOOD_ICONS.meal,
+    portion: '1 碗 (200g)',
+    grams: 200,
+    calories: 280,
+    proteinG: 5,
+    carbsG: 62,
+    fatG: 1,
+    hasSpecificIcon: false,
+  },
   {
     id: 'tw-pork-bento',
     name: '炸排骨便當',
     keywords: ['炸排骨便當', '排骨便當', '排骨飯'],
-    icon: '/assets/foods/pork-chop.png',
+    icon: GENERIC_FOOD_ICONS.meal,
     portion: '1 個 (含飯與3配菜)',
     grams: 550,
     calories: 860,
@@ -1952,12 +2028,13 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     carbsG: 98,
     fatG: 36,
     proteinTag: 'pork',
+    hasSpecificIcon: false,
   },
   {
     id: 'tw-chicken-bento',
     name: '炸雞腿便當',
     keywords: ['炸雞腿便當', '雞腿便當'],
-    icon: '/assets/foods/chicken-drumstick.png',
+    icon: GENERIC_FOOD_ICONS.meal,
     portion: '1 個 (含飯與3配菜)',
     grams: 580,
     calories: 920,
@@ -1965,12 +2042,13 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     carbsG: 96,
     fatG: 42,
     proteinTag: 'poultry',
+    hasSpecificIcon: false,
   },
   {
     id: 'tw-luroufan',
     name: '滷肉飯（小碗）',
     keywords: ['滷肉飯', '魯肉飯', '肉燥飯'],
-    icon: '/assets/supermarket/04_deli_soup/oil-rice.png',
+    icon: GENERIC_FOOD_ICONS.meal,
     portion: '1 碗 (240g)',
     grams: 240,
     calories: 465,
@@ -1978,12 +2056,13 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     carbsG: 62,
     fatG: 18,
     proteinTag: 'pork',
+    hasSpecificIcon: false,
   },
   {
     id: 'tw-beef-noodle',
     name: '紅燒牛肉麵',
     keywords: ['紅燒牛肉麵', '牛肉麵'],
-    icon: '/assets/supermarket/04_deli_soup/beef-soup.png',
+    icon: GENERIC_FOOD_ICONS.noodle,
     portion: '1 碗 (650g)',
     grams: 650,
     calories: 760,
@@ -1991,12 +2070,13 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     carbsG: 86,
     fatG: 31,
     proteinTag: 'beef_dairy',
+    hasSpecificIcon: false,
   },
   {
     id: 'tw-fried-chicken',
     name: '鹽酥雞／炸雞排',
     keywords: ['鹽酥雞', '鹹酥雞', '炸雞排', '雞排', '炸雞', '麥克雞塊', '雞塊'],
-    icon: '/assets/supermarket/01_meat/chicken-tenders.png',
+    icon: GENERIC_FOOD_ICONS.friedDessert,
     portion: '1 份 (180g)',
     grams: 180,
     calories: 560,
@@ -2004,20 +2084,22 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
     carbsG: 32,
     fatG: 34,
     proteinTag: 'poultry',
-    junkId: 'cadina-fries',
+    junkId: 'generic-fried-dessert',
+    hasSpecificIcon: false,
   },
   {
     id: 'tw-instant-noodle',
     name: '泡麵',
     keywords: ['泡麵', '維力炸醬麵', '來一客', '滿漢大餐', '統一肉燥麵', '辛拉麵'],
-    icon: '/assets/junk/science-noodle.png',
+    icon: GENERIC_FOOD_ICONS.noodle,
     portion: '1 碗 (95g 乾麵體)',
     grams: 95,
     calories: 455,
     proteinG: 9,
     carbsG: 58,
     fatG: 21,
-    junkId: 'science-noodle',
+    junkId: 'generic-snack',
+    hasSpecificIcon: false,
   },
 
   // === 11. 38 種農田蔬果作物 ===
@@ -2042,7 +2124,7 @@ export const FOOD_REFERENCE_DB: FoodReferenceEntry[] = [
       keywords: [
         c.name,
         ...(c.id === 'broccoli' ? ['花椰菜', '青花菜', '綠花椰'] : []),
-        ...(c.id === 'cabbage' ? ['高麗菜', '燙青菜', '炒青菜', '青菜', '時蔬', '蔬菜', '空心菜', '地瓜葉', '大陸妹', 'A菜', '小白菜'] : []),
+        ...(c.id === 'cabbage' ? ['高麗菜'] : []),
         ...(c.id === 'sweet-potato' ? ['地瓜', '番薯', '烤地瓜', '蒸地瓜'] : []),
         ...(c.id === 'carrot' ? ['紅蘿蔔', '胡蘿蔔'] : []),
         ...(c.id === 'daikon' ? ['白蘿蔔', '菜頭'] : []),
@@ -2104,94 +2186,138 @@ export function findRelevantFoodReferences(text: string, limit = 12): FoodRefere
 }
 
 /**
- * 根據食物名稱（或明確 junkId）自動配對最貼切的 16-bit 像素食物圖示（超過 180 張素材）
+ * 嚴格視覺解析：
+ * - 有精準專屬像素圖 -> 回傳該專屬圖（hasSpecificIcon: true）
+ * - 沒有建置專屬圖 -> 改用 9 張無品牌通用類別像素圖（hasSpecificIcon: false），絕不硬套特定品牌或別道菜！
  */
-export function resolveFoodItemIcon(itemName: string, junkId?: string): string {
-  if (junkId && JUNK_BY_ID[junkId]) {
-    return JUNK_BY_ID[junkId].sprite;
-  }
+export function resolveFoodVisual(itemName: string, junkId?: string): ResolvedFoodVisual {
   const lower = itemName.toLowerCase().trim();
-  if (!lower) return '/assets/foods/chicken-breast.png';
+  if (!lower) {
+    return { icon: GENERIC_FOOD_ICONS.meal, hasSpecificIcon: false, categoryLabel: '主食' };
+  }
 
-  let bestIcon: string | null = null;
+  // 1. 若明確命中非通用的品牌 junkId，直接使用該品牌專屬圖
+  if (junkId && JUNK_BY_ID[junkId] && !JUNK_BY_ID[junkId].isGeneric) {
+    return {
+      icon: JUNK_BY_ID[junkId].sprite,
+      hasSpecificIcon: true,
+      categoryLabel: '零食飲品',
+    };
+  }
+
+  // 2. 在擁有專屬像素圖（hasSpecificIcon !== false）的資料庫中進行嚴格關鍵字比對
+  let bestEntry: FoodReferenceEntry | null = null;
   let bestScore = 0;
 
   for (const entry of FOOD_REFERENCE_DB) {
+    if (entry.hasSpecificIcon === false) continue;
     for (const kw of entry.keywords) {
       const k = kw.toLowerCase();
+      if (k.length < 2 && !['蛋', '蝦', '菇'].includes(k)) continue;
       if (lower.includes(k)) {
-        // Prefer longer, more specific keyword matches; slight bonus for exact junk/supermarket items
         const score = k.length * 10 + (entry.isOfficialLabel ? 3 : 0);
         if (score > bestScore) {
           bestScore = score;
-          bestIcon = entry.icon;
+          bestEntry = entry;
         }
       }
     }
   }
 
-  if (bestIcon) return bestIcon;
+  if (bestEntry) {
+    return {
+      icon: bestEntry.icon,
+      hasSpecificIcon: true,
+      categoryLabel: bestEntry.cropId
+        ? '蔬果'
+        : bestEntry.junkId
+          ? '零食飲品'
+          : bestEntry.proteinTag
+            ? '蛋白質'
+            : '餐點',
+    };
+  }
 
-  // Smart fallback by broad category keywords
-  if (/湯|鍋/.test(lower)) return '/assets/supermarket/04_deli_soup/beef-soup.png';
-  if (/飯|丼|粥|炊/.test(lower)) return '/assets/supermarket/04_deli_soup/oil-rice.png';
-  if (/麵|粉|義大利麵/.test(lower)) return '/assets/supermarket/03_egg_tofu_noodle/yangchun-noodles.png';
-  if (/餅|酥|零食|點心|洋芋/.test(lower)) return '/assets/junk/lays-classic.png';
-  if (/茶|飲|汁|水/.test(lower)) return '/assets/supermarket/06_dairy_drink/unsweetened-tea.png';
-  if (/奶|拿鐵/.test(lower)) return '/assets/supermarket/06_dairy_drink/fresh-milk-carton.png';
-  if (/蛋/.test(lower)) return '/assets/foods/tea-egg.png';
-  if (/雞|鴨|鵝/.test(lower)) return '/assets/foods/chicken-breast.png';
-  if (/豬|排骨|肉/.test(lower)) return '/assets/foods/pork-chop.png';
-  if (/牛/.test(lower)) return '/assets/foods/beef-steak.png';
-  if (/魚|蝦|蟹|蛤|蚵|海鮮/.test(lower)) return '/assets/foods/salmon-fillet.png';
-  if (/菜|菇|瓜|筍|椒/.test(lower)) return '/assets/crops/cabbage.png';
-  if (/果|莓|瓜|桃|梨|蕉/.test(lower)) return '/assets/fruits/red-apple.png';
+  // 3. 找不到專屬圖 -> 嚴格歸類到 9 張「無品牌通用類別像素圖」（不硬套特定品牌）
+  if (/麵|拉麵|義大利麵|米粉|冬粉|河粉|粄條|泡麵|烏龍|意麵|鍋貼|抄手|麵線/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.noodle, hasSpecificIcon: false, categoryLabel: '麵食' };
+  }
+  if (/湯|羹|鍋|麻辣燙|關東煮|味噌|濃湯|藥燉/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.soup, hasSpecificIcon: false, categoryLabel: '湯品' };
+  }
+  if (/餅乾|洋芋片|薯片|零食|點心|糖果|巧克力|爆米花|米果|仙貝|乖乖|堅果酥/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.snack, hasSpecificIcon: false, categoryLabel: '零食' };
+  }
+  if (/炸|鹽酥雞|鹹酥雞|雞排|雞塊|薯條|洋蔥圈|蛋糕|甜點|提拉米蘇|甜甜圈|鬆餅|冰淇淋|霜淇淋|雪糕|泡芙|派|布丁|塔/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.friedDessert, hasSpecificIcon: false, categoryLabel: '炸物甜點' };
+  }
+  if (/茶|飲|汁|咖啡|拿鐵|奶茶|汽水|可樂|手搖|冰沙|奶蓋|豆漿|鮮奶|牛奶|優酪乳|養樂多|水/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.drink, hasSpecificIcon: false, categoryLabel: '飲品' };
+  }
+  if (/青菜|時蔬|蔬菜|空心菜|地瓜葉|大陸妹|a菜|小白菜|龍鬚菜|秋葵|茄子|苦瓜|絲瓜|冬瓜|豆芽|木耳|筍|菇|菜|沙拉/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.veggie, hasSpecificIcon: false, categoryLabel: '蔬菜' };
+  }
+  if (/水果|莓|瓜|桃|梨|蕉|橘|橙|柚|蓮霧|釋迦|柿|棗|荔枝|龍眼|百香果|檸檬/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.fruit, hasSpecificIcon: false, categoryLabel: '水果' };
+  }
+  if (/豬|牛|雞|鴨|鵝|羊|魚|蝦|蟹|貝|蛤|蚵|花枝|透抽|魷魚|海鮮|肉|培根|火腿|香腸|熱狗|排骨|牛排|叉燒|打拋/.test(lower)) {
+    return { icon: GENERIC_FOOD_ICONS.meat, hasSpecificIcon: false, categoryLabel: '肉類' };
+  }
 
-  return '/assets/supermarket/04_deli_soup/oil-rice.png';
+  return { icon: GENERIC_FOOD_ICONS.meal, hasSpecificIcon: false, categoryLabel: '主食' };
+}
+
+/** 快捷回傳圖示路徑（保留既有呼叫介面） */
+export function resolveFoodItemIcon(itemName: string, junkId?: string): string {
+  return resolveFoodVisual(itemName, junkId).icon;
 }
 
 /**
- * 根據食物名稱判斷是否屬於會掉落牧場草地的垃圾食物，並回傳對應的 JunkSpec
+ * 根據食物名稱判斷是否屬於會掉落牧場草地的垃圾食物：
+ * - 精準命中品牌 -> 回傳該品牌專屬包裝圖
+ * - 沒建置專屬圖的零食／含糖飲／炸物甜點 -> 回傳無品牌通用零食袋／飲品杯／外帶盒（絕不張冠李戴！）
  */
 export function detectJunkForItem(itemName: string, explicitJunkId?: string): JunkSpec | null {
-  if (explicitJunkId && JUNK_BY_ID[explicitJunkId]) {
-    return JUNK_BY_ID[explicitJunkId];
-  }
   const lower = itemName.toLowerCase();
-  // 無糖純茶／無糖豆漿／無糖優格／無糖拿鐵絕不算垃圾食物
-  if (/無糖/.test(lower) && !/珍珠|波霸|奶蓋|布丁|餅乾|洋芋|炸/.test(lower)) {
+
+  // 無糖純茶／無糖豆漿／無糖優格／無糖拿鐵／黑咖啡絕不算垃圾食物
+  if (/無糖|黑咖啡|美式咖啡/.test(lower) && !/珍珠|波霸|奶蓋|布丁|餅乾|洋芋|炸|蛋糕|甜點/.test(lower)) {
     return null;
   }
 
-  let best: JunkSpec | null = null;
+  // 1. 先檢查明確品牌精準命中（不含 generic）
+  let bestBrand: JunkSpec | null = null;
   let bestLen = 0;
-
   for (const j of JUNK_FOOD_CATALOG) {
+    if (j.isGeneric) continue;
     for (const kw of j.keywords) {
       const k = kw.toLowerCase();
       if (lower.includes(k) && k.length > bestLen) {
         bestLen = k.length;
-        best = j;
+        bestBrand = j;
       }
     }
   }
-  if (best) return best;
+  if (bestBrand) return bestBrand;
 
-  // Generic fried / dessert / fast-food triggers
-  if (/鹽酥雞|鹹酥雞|炸雞|雞排|炸薯條|洋蔥圈|麥克雞塊|甜不辣炸/.test(lower)) {
-    return JUNK_BY_ID['cadina-fries'];
+  // 2. 若 AI 明確給出合法 junkId（含 3 個 generic），但若為品牌 ID 必須至少與品名相容，避免張冠李戴
+  if (explicitJunkId && JUNK_BY_ID[explicitJunkId]) {
+    const spec = JUNK_BY_ID[explicitJunkId];
+    if (spec.isGeneric) return spec;
+    if (spec.keywords.some((kw) => lower.includes(kw.toLowerCase()))) {
+      return spec;
+    }
   }
-  if (/泡麵|科學麵|炸醬麵泡麵/.test(lower)) {
-    return JUNK_BY_ID['science-noodle'];
+
+  // 3. 通用無品牌垃圾分類（絕不把沒畫圖的食物硬套成樂事或卡迪那！）
+  if (/鹽酥雞|鹹酥雞|炸雞|雞排|炸薯條|薯條|洋蔥圈|雞塊|甜不辣炸|炸物|蛋糕|生乳捲|提拉米蘇|甜甜圈|鬆餅|冰淇淋|霜淇淋|雪糕|布丁|泡芙|蛋塔|蘋果派|可麗餅|車輪餅|紅豆餅/.test(lower)) {
+    return JUNK_BY_ID['generic-fried-dessert'];
   }
-  if (/蛋糕|生乳捲|提拉米蘇|甜甜圈|鬆餅|冰淇淋|霜淇淋|雪糕|布丁/.test(lower)) {
-    return JUNK_BY_ID['uni-pudding'];
+  if (/洋芋片|洋芋條|薯片|零食|餅乾|巧克力|糖果|爆米花|點心麵|王子麵|張君雅|仙貝|雪餅|米果|威化|夾心|脆笛酥|泡麵/.test(lower)) {
+    return JUNK_BY_ID['generic-snack'];
   }
-  if (/手搖|珍奶|珍珠|波霸|奶蓋|多多綠|全糖|含糖飲料|汽水/.test(lower)) {
-    return JUNK_BY_ID['bubble-milk-tea'];
-  }
-  if (/洋芋片|洋芋條|零食|餅乾|巧克力|糖果|爆米花/.test(lower)) {
-    return JUNK_BY_ID['lays-classic'];
+  if (/手搖|珍奶|珍珠|波霸|奶蓋|多多綠|全糖|半糖|微糖|含糖|汽水|百事|七喜|芬達|冬瓜茶|冬瓜檸檬|水果茶|奶茶|鮮奶茶|黑糖撞奶|可可|巧克力奶/.test(lower)) {
+    return JUNK_BY_ID['generic-drink'];
   }
   return null;
 }

@@ -9,23 +9,23 @@ import {
   checkCloudProxyStatus,
   estimateMealWithAI,
   getStoredGeminiKey,
-  QUICK_FOOD_PRESETS,
   setStoredGeminiKey,
   testGeminiConnection,
   type CloudProxyStatus,
   type MealEstimateResult,
   type MealMemoryContext,
-  type QuickFoodPreset,
 } from '../game/mealEstimator';
-import type {
-  DaySettlementReport,
-  LiveCropRecord,
-  PastureTrashRecord,
-  SpiritAnimalRecord,
+import {
+  getZombieCureCost,
+  type DaySettlementReport,
+  type LiveCropRecord,
+  type PastureTrashRecord,
+  type SpiritAnimalRecord,
 } from '../game/ranchEcology';
 import { playTap } from '../game/sfx';
-import type { MealLogEntry } from '../game/storage';
+import type { MealLogEntry, MissingFoodRecord } from '../game/storage';
 import { resolveFoodItemIcon } from '../game/taiwanFoodKnowledge';
+import type { RanchAnimalEntity } from './FarmCanvas';
 
 export type DrawerTab = 'meal' | 'checkin' | 'encyclopedia' | 'settings';
 
@@ -40,6 +40,10 @@ export interface FarmDrawerProps {
   mapPreviewOverride: 0 | 1 | 2 | null;
   crops: LiveCropRecord[];
   trashItems: PastureTrashRecord[];
+  zombieAnimals: RanchAnimalEntity[];
+  currentExp: number;
+  currentLevel: number;
+  missingFoods: MissingFoodRecord[];
   isCropRepMode: boolean;
   cropSpeciesCount: number;
   discoveredAnimalIds: Set<string>;
@@ -59,10 +63,13 @@ export interface FarmDrawerProps {
   onCommitWeight: (weightKg: number) => void;
   onCommitWorkout: (label: string, expReward: number, coinReward: number) => void;
   onReviveSpirit: (spiritId: string) => void;
+  onCureZombie: (instanceId: string) => void;
+  onClearMissingFoods: () => void;
   onSimulateNextDay: () => void;
   onSeedTestAnimals: () => void;
   onSeedTestCrops15: () => void;
   onSeedTestTrash3: () => void;
+  onTestZombifyOne: () => void;
   onCycleMapPreview: () => void;
   onResetTestRanch: () => void;
   onExportSave: () => string;
@@ -169,6 +176,10 @@ export function FarmDrawer({
   mapPreviewOverride,
   crops,
   trashItems,
+  zombieAnimals,
+  currentExp,
+  currentLevel,
+  missingFoods,
   isCropRepMode,
   cropSpeciesCount,
   discoveredAnimalIds,
@@ -188,10 +199,13 @@ export function FarmDrawer({
   onCommitWeight,
   onCommitWorkout,
   onReviveSpirit,
+  onCureZombie,
+  onClearMissingFoods,
   onSimulateNextDay,
   onSeedTestAnimals,
   onSeedTestCrops15,
   onSeedTestTrash3,
+  onTestZombifyOne,
   onCycleMapPreview,
   onResetTestRanch,
   onExportSave,
@@ -230,9 +244,10 @@ export function FarmDrawer({
 
   const isAiReady = cloudStatus.configured || hasSavedKey;
 
-  // Save backup export / import state
+  // Save backup export / import state & missing foods copy feedback
   const [backupText, setBackupText] = useState('');
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [missingCopyMsg, setMissingCopyMsg] = useState<string | null>(null);
 
   // Encyclopedia filter & hidden Dev Mode (tap version footer 5 times to unlock!)
   const [dexFilter, setDexFilter] = useState<'all' | 'food' | 'zoo' | 'unlocked'>('all');
@@ -298,10 +313,18 @@ export function FarmDrawer({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleQuickPresetClick = (preset: QuickFoodPreset) => {
+  const handleCopyMissingFoods = async () => {
     playTap();
-    setMealText((prev) => (prev.trim() ? `${prev.trim()}＋${preset.label}` : preset.label));
-    setEstimate(null);
+    if (missingFoods.length === 0) return;
+    const text = missingFoods
+      .map((m) => `${m.name}（${m.category}，已吃 ${m.count} 次）`)
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setMissingCopyMsg('✅ 已複製待補圖食物清單！下次直接貼給 AI 就能批次產圖！');
+    } catch {
+      setMissingCopyMsg('✅ 清單如下，請手動選取複製即可。');
+    }
   };
 
   const handleEstimateMeal = async () => {
@@ -555,32 +578,9 @@ export function FarmDrawer({
 
               {/* 分頁內容 */}
               <div className="flex-1 overflow-y-auto pr-0.5 flex flex-col gap-2 min-h-0">
-                {/* === TAB 1: AI 飲食熱量記錄 + 今日飲食明細 === */}
+                {/* === TAB 1: AI 飲食熱量記錄 + 今日飲食明細（無快速點選，直接打字／拍照最快！） === */}
                 {activeTab === 'meal' && (
                   <div className="flex flex-col gap-2 pb-1">
-                    <div>
-                      <div className="text-[11px] text-[#6b4220] font-bold mb-1">
-                        快速點選健康食材（召喚對應動物／種出蔬果）：
-                      </div>
-                      <div className="flex gap-1.5 overflow-x-auto pb-1">
-                        {QUICK_FOOD_PRESETS.map((preset) => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => handleQuickPresetClick(preset)}
-                            className="rpg-card shrink-0 px-2 py-1 flex items-center gap-1 text-[11px] text-[#3f2616] cursor-pointer hover:bg-[#fffdf7] active:scale-95"
-                          >
-                            <img
-                              src={preset.icon}
-                              alt=""
-                              className="pixel-art w-5 h-5 object-contain"
-                            />
-                            <span>{preset.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
                     <div className="rpg-wood-panel p-2 flex flex-col gap-2">
                       <textarea
                         rows={2}
@@ -589,7 +589,7 @@ export function FarmDrawer({
                           setMealText(e.target.value);
                           setEstimate(null);
                         }}
-                        placeholder="輸入吃了什麼，例如：雞胸肉一份＋一顆茶葉蛋＋燙花椰菜"
+                        placeholder="直接輸入吃了什麼，例如：雞胸肉一份＋水煮蛋＋燙青菜（也可直接拍餐點照）"
                         className="w-full bg-[#fffaf0] border-2 border-[#9a6e42] px-2 py-1.5 text-[12px] text-[#3f2616] placeholder:text-[#a6835c] focus:outline-none focus:border-[#5a3825] resize-none"
                       />
 
@@ -1001,9 +1001,73 @@ export function FarmDrawer({
                   </div>
                 )}
 
-                {/* === TAB 3: 生靈區 + 田地庫存 + 真實像素圖鑑 === */}
+                {/* === TAB 3: 負片殭屍拯救區 + 生靈區 + 田地庫存 + 真實像素圖鑑 === */}
                 {activeTab === 'encyclopedia' && (
                   <div className="flex flex-col gap-2 pb-1">
+                    {zombieAnimals.length > 0 && (
+                      <div className="rpg-wood-panel p-2.5 flex flex-col gap-2 bg-[#f2f7e8] border-2 border-lime-700">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-bold text-lime-950">
+                            🧟 負片殭屍拯救區（{zombieAnimals.length} 隻）
+                          </span>
+                          <span className="font-pixel-en text-[8px] px-1.5 py-0.5 bg-lime-200 border border-lime-800 text-lime-950">
+                            Lv.{currentLevel} · {currentExp}EXP
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-lime-900">
+                          偷吃零食變成負片殭屍啦！消費當前等級 EXP 即可淨化恢復原狀（普通 40 EXP／特別 80 EXP，絕不降級）。
+                        </p>
+                        <div className="flex flex-col gap-1.5">
+                          {zombieAnimals.map((z) => {
+                            const cost = getZombieCureCost(z.creatureId);
+                            const canCure = currentExp >= cost;
+                            const missing = Math.max(0, cost - currentExp);
+                            return (
+                              <div
+                                key={z.instanceId}
+                                className="bg-[#fbfdf7] border-2 border-lime-700/80 px-2 py-1.5 flex items-center gap-2"
+                              >
+                                <div className="w-11 h-11 shrink-0 rounded-sm bg-purple-950/90 border-2 border-lime-500 flex items-center justify-center relative">
+                                  <img
+                                    src={z.sprite}
+                                    alt={z.name}
+                                    style={{
+                                      filter: 'invert(1) hue-rotate(85deg) saturate(1.25)',
+                                    }}
+                                    className="pixel-art w-8 h-8 object-contain"
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[12px] font-bold text-[#3f2616] truncate">
+                                      {z.name}
+                                    </span>
+                                    <span className="text-[9px] px-1 py-0.5 bg-purple-100 border border-purple-700 text-purple-950 shrink-0">
+                                      負片殭屍
+                                    </span>
+                                  </div>
+                                  <p className="text-[10px] text-[#5a4a34] mt-0.5 truncate">
+                                    {z.zombieReason ?? '偷吃了草地零食'}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => onCureZombie(z.instanceId)}
+                                  className={`shrink-0 px-2 py-1.5 text-[10px] font-bold border-2 cursor-pointer active:scale-95 transition-transform ${
+                                    canCure
+                                      ? 'bg-lime-400 hover:bg-lime-300 text-lime-950 border-lime-900 shadow-[0_2px_0_#365314]'
+                                      : 'bg-[#e7ecd9] text-[#667252] border-[#9bad7b]'
+                                  }`}
+                                >
+                                  {canCure ? `🧪 拯救 -${cost}EXP` : `差${missing}EXP`}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="rpg-wood-panel p-2.5 flex flex-col gap-2 bg-[#f5f3e8]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[12px] font-bold text-[#5a3825]">
@@ -1246,6 +1310,66 @@ export function FarmDrawer({
                       )}
                     </div>
 
+                    {/* 🖼️ 待補圖食物清單（記錄方案 A：自動記下沒專屬圖的食材，一鍵複製給 AI 補畫） */}
+                    <div className="rpg-card p-2.5 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-[13px] font-bold text-[#3f2616]">
+                          🖼️ 待補圖食物清單（{missingFoods.length}）
+                        </h3>
+                        <span className="text-[9px] px-1.5 py-0.5 bg-amber-100 border border-amber-700 text-amber-950">
+                          自動記錄中
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-[#7a5534] leading-snug">
+                        記到資料庫還沒有專屬像素圖的食物時，會先用無品牌通用圖示並自動記在這裡，下次更新只要一鍵複製就能批次補畫新圖！
+                      </p>
+                      {missingFoods.length === 0 ? (
+                        <p className="text-[10px] text-[#8a653d] bg-[#fffaf0] border border-[#dfc290] px-2 py-1.5">
+                          目前還沒有未收錄的食物！每當輸入新食材就會自動累積在這裡。
+                        </p>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto bg-[#fffaf0] border border-[#cfa974] p-1.5">
+                            {missingFoods.map((m) => (
+                              <span
+                                key={m.name}
+                                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 bg-[#f8edd7] border border-[#b98d52] text-[#3f2616]"
+                              >
+                                <span className="font-bold">{m.name}</span>
+                                <span className="text-[9px] text-[#7a5534]">
+                                  {m.category}×{m.count}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleCopyMissingFoods}
+                              className="py-1.5 px-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] border-2 border-[#2a4a2b] cursor-pointer"
+                            >
+                              📋 一鍵複製清單
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMissingCopyMsg(null);
+                                onClearMissingFoods();
+                              }}
+                              className="py-1.5 px-2 bg-[#ead5ae] hover:bg-[#dfc290] text-[#5a3825] font-bold text-[11px] border-2 border-[#9a6e42] cursor-pointer"
+                            >
+                              🗑️ 清空清單
+                            </button>
+                          </div>
+                          {missingCopyMsg && (
+                            <p className="text-[10px] text-emerald-900 bg-emerald-50 border border-emerald-400 px-2 py-1">
+                              {missingCopyMsg}
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+
                     {/* 永久存檔備份（防換機遺失） */}
                     <div className="rpg-card p-2.5 flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2">
@@ -1317,7 +1441,9 @@ export function FarmDrawer({
                         <div>今日吃菜：{ateVeggieToday ? '✅ 有' : '❌ 尚無'}</div>
                         <div>連沒吃菜：{noVeggieStreak} 天</div>
                         <div>田裡：{crops.length} 株（{cropSpeciesCount} 種）</div>
-                        <div>生靈區：😇 {spirits.length} 隻 · 垃圾 🧹{trashItems.length}</div>
+                        <div>
+                          生靈 😇{spirits.length} · 殭屍 🧟{zombieAnimals.length} · 垃圾 🧹{trashItems.length}
+                        </div>
                         <div className="col-span-2">
                           牧場演化：{MAP_STAGE_NAMES[mapStage]}
                           {mapPreviewOverride !== null ? '（預覽鎖定中）' : '（隨繁榮自動演化）'}
@@ -1359,20 +1485,29 @@ export function FarmDrawer({
                         </button>
                         <button
                           type="button"
+                          onClick={onTestZombifyOne}
+                          className="py-1.5 px-2 bg-lime-100 hover:bg-lime-200 text-lime-950 font-bold text-[11px] border-2 border-lime-700 cursor-pointer"
+                        >
+                          🧟 隨機變 1 隻殭屍
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
                           onClick={onCycleMapPreview}
                           className="py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold text-[11px] border-2 border-emerald-700 cursor-pointer"
                         >
                           🌿 切換綠地演化預覽
                         </button>
+                        <button
+                          type="button"
+                          onClick={onResetTestRanch}
+                          className="py-1.5 px-2 bg-rose-100 hover:bg-rose-200 text-rose-900 font-bold text-[11px] border-2 border-rose-700 cursor-pointer"
+                        >
+                          🔄 清空存檔重置
+                        </button>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={onResetTestRanch}
-                        className="w-full py-1.5 px-2 bg-rose-100 hover:bg-rose-200 text-rose-900 font-bold text-[11px] border-2 border-rose-700 cursor-pointer"
-                      >
-                        🔄 清空存檔重置
-                      </button>
 
                       {lastSettlement && (
                         <div className="bg-[#f7f2e4] border-2 border-[#8c5e35] p-2 text-[11px] text-[#3f2616] flex flex-col gap-1">
@@ -1394,6 +1529,11 @@ export function FarmDrawer({
                           {lastSettlement.trashExtraConsumedCropName && (
                             <div className="text-amber-900 font-bold">
                               • 草地零食包裝 ≥ 3 個：額外消耗 1 株「{lastSettlement.trashExtraConsumedCropName}」
+                            </div>
+                          )}
+                          {lastSettlement.zombifiedAnimalName && (
+                            <div className="text-lime-950 font-bold bg-lime-100 border border-lime-600 px-1.5 py-1">
+                              🧟 【{lastSettlement.zombifiedAnimalName}】偷吃「{lastSettlement.zombifiedByTrashName}」變成負片殭屍！
                             </div>
                           )}
                           {lastSettlement.expiredCropNames.length > 0 && (
@@ -1432,9 +1572,9 @@ export function FarmDrawer({
                   className="font-pixel-en text-[8px] text-[#7a5534] cursor-pointer select-none"
                   title="DefitFarm 版本"
                 >
-                  DefitFarm v1.2{devModeUnlocked ? ' [DEV]' : ''}
+                  DefitFarm v1.3{devModeUnlocked ? ' [DEV]' : ''}
                 </button>
-                <span>台灣公式AI・180+像素食物・草地大掃除</span>
+                <span>通用圖不亂套・待補圖清單・負片殭屍拯救</span>
               </footer>
             </div>
           )}
