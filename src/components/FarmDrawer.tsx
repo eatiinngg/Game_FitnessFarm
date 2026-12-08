@@ -43,6 +43,7 @@ export interface FarmDrawerProps {
   zombieAnimals: RanchAnimalEntity[];
   currentExp: number;
   currentLevel: number;
+  totalAccumulatedExp: number;
   missingFoods: MissingFoodRecord[];
   isCropRepMode: boolean;
   cropSpeciesCount: number;
@@ -179,6 +180,7 @@ export function FarmDrawer({
   zombieAnimals,
   currentExp,
   currentLevel,
+  totalAccumulatedExp,
   missingFoods,
   isCropRepMode,
   cropSpeciesCount,
@@ -1015,13 +1017,14 @@ export function FarmDrawer({
                           </span>
                         </div>
                         <p className="text-[10px] text-lime-900">
-                          偷吃零食變成負片殭屍啦！消費當前等級 EXP 即可淨化恢復原狀（普通 40 EXP／特別 80 EXP，絕不降級）。
+                          偷吃零食變成負片殭屍啦！消費 EXP 即可淨化恢復原狀（普通 40 EXP／特別 80 EXP；若本級 EXP 不足會自動退等補足，不影響已解鎖圖鑑與綠地）。
                         </p>
                         <div className="flex flex-col gap-1.5">
                           {zombieAnimals.map((z) => {
                             const cost = getZombieCureCost(z.creatureId);
-                            const canCure = currentExp >= cost;
-                            const missing = Math.max(0, cost - currentExp);
+                            const canCure = totalAccumulatedExp >= cost;
+                            const willDelevel = canCure && currentExp < cost;
+                            const missing = Math.max(0, cost - totalAccumulatedExp);
                             return (
                               <div
                                 key={z.instanceId}
@@ -1054,12 +1057,18 @@ export function FarmDrawer({
                                   type="button"
                                   onClick={() => onCureZombie(z.instanceId)}
                                   className={`shrink-0 px-2 py-1.5 text-[10px] font-bold border-2 cursor-pointer active:scale-95 transition-transform ${
-                                    canCure
-                                      ? 'bg-lime-400 hover:bg-lime-300 text-lime-950 border-lime-900 shadow-[0_2px_0_#365314]'
-                                      : 'bg-[#e7ecd9] text-[#667252] border-[#9bad7b]'
+                                    willDelevel
+                                      ? 'bg-amber-300 hover:bg-amber-200 text-amber-950 border-amber-900 shadow-[0_2px_0_#78350f]'
+                                      : canCure
+                                        ? 'bg-lime-400 hover:bg-lime-300 text-lime-950 border-lime-900 shadow-[0_2px_0_#365314]'
+                                        : 'bg-[#e7ecd9] text-[#667252] border-[#9bad7b]'
                                   }`}
                                 >
-                                  {canCure ? `🧪 拯救 -${cost}EXP` : `差${missing}EXP`}
+                                  {willDelevel
+                                    ? `🧪 退等救 -${cost}EXP`
+                                    : canCure
+                                      ? `🧪 拯救 -${cost}EXP`
+                                      : `差${missing}EXP`}
                                 </button>
                               </div>
                             );

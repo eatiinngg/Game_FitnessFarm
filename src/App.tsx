@@ -84,6 +84,36 @@ function getMaxExpForLevel(level: number): number {
   return 100 + (level - 1) * 50;
 }
 
+function getTotalAccumulatedExp(level: number, exp: number): number {
+  let total = Math.max(0, exp);
+  for (let lv = 1; lv < level; lv++) {
+    total += getMaxExpForLevel(lv);
+  }
+  return total;
+}
+
+function spendExpAllowDelevel(
+  level: number,
+  exp: number,
+  cost: number,
+):
+  | { ok: true; nextLevel: number; nextExp: number; deleveled: boolean }
+  | { ok: false; missing: number } {
+  const total = getTotalAccumulatedExp(level, exp);
+  if (total < cost) {
+    return { ok: false, missing: cost - total };
+  }
+  let nextLevel = level;
+  let nextExp = exp - cost;
+  let deleveled = false;
+  while (nextExp < 0 && nextLevel > 1) {
+    nextLevel -= 1;
+    nextExp += getMaxExpForLevel(nextLevel);
+    deleveled = true;
+  }
+  return { ok: true, nextLevel, nextExp: Math.max(0, nextExp), deleveled };
+}
+
 function computeNaturalMapStage(save: DefitFarmSaveData): 0 | 1 | 2 {
   // Cumulative prosperity never regresses (barren -> sprouting -> lush)
   const prosperity =
@@ -714,10 +744,11 @@ export function App() {
     const target = save.animals.find((a) => a.instanceId === instanceId && a.isZombie);
     if (!target) return;
     const cost = getZombieCureCost(target.creatureId);
-    if (save.exp < cost) {
+    const spendRes = spendExpAllowDelevel(save.level, save.exp, cost);
+    if (!spendRes.ok) {
       playTap();
       showBanner(
-        `🧪 拯救【${target.name}】需要 ${cost} EXP（目前 Lv.${save.level} 有 ${save.exp} EXP，還差 ${cost - save.exp} EXP，記一餐或運動就能輕鬆集滿喔！）`,
+        `🧪 拯救【${target.name}】需要 ${cost} EXP（目前累計經驗不足，還差 ${spendRes.missing} EXP，記一餐或運動就能輕鬆救回來喔！）`,
         false,
       );
       return;
@@ -726,7 +757,8 @@ export function App() {
     playZombieCure();
     setSave((prev) => ({
       ...prev,
-      exp: Math.max(0, prev.exp - cost),
+      level: spendRes.nextLevel,
+      exp: spendRes.nextExp,
       animals: prev.animals.map((a) =>
         a.instanceId === instanceId
           ? { ...a, isZombie: false, zombieReason: undefined, zombifiedOnDay: undefined }
@@ -735,8 +767,11 @@ export function App() {
     }));
     setCelebrationTick((t) => t + 1);
     setDrawerOpen(false);
+    const levelNote = spendRes.deleveled
+      ? `（經驗不足已自動退至 Lv.${spendRes.nextLevel} 補足，圖鑑與綠地不受影響）`
+      : '';
     showBanner(
-      `✨ 淨化成功！消費 ${cost} EXP，【${target.name}】解除負片殭屍狀態恢復原本可愛模樣啦！`,
+      `✨ 淨化成功！消費 ${cost} EXP${levelNote}，【${target.name}】解除負片殭屍狀態恢復原本可愛模樣啦！`,
       true,
     );
   };
@@ -1063,6 +1098,7 @@ export function App() {
           zombieAnimals={zombieAnimals}
           currentExp={save.exp}
           currentLevel={save.level}
+          totalAccumulatedExp={getTotalAccumulatedExp(save.level, save.exp)}
           missingFoods={save.missingFoods}
           isCropRepMode={fieldView.isRepresentativeMode}
           cropSpeciesCount={fieldView.speciesCount}
